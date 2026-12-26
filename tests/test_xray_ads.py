@@ -2436,6 +2436,47 @@ class StorageAndDatabaseTests(unittest.TestCase):
         self.assertNotIn('prompt-feed --output "${LEGACY_FEED_FILE}"', script)
         self.assertIn("scheduled updates remain disabled until a valid feed is added", script)
         self.assertIn("Existing panel credentials were not changed.", script)
+        self.assertEqual(script.count('-webBasePath "${XUI_WEB_BASE_PATH}"'), 2)
+        self.assertIn('ensure-panel-base-path \\\n        --credentials /etc/x-ui/panel-credentials.env', script)
+        self.assertIn('[[ "${panel_path}" == "${XUI_WEB_BASE_PATH}" ]]', script)
+
+    def test_generated_panel_credentials_include_a_long_random_base_path(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            first = Path(temp_dir) / "first.env"
+            second = Path(temp_dir) / "second.env"
+            installer.generate_panel_credentials(first)
+            installer.generate_panel_credentials(second)
+
+            first_content = first.read_text(encoding="ascii")
+            second_content = second.read_text(encoding="ascii")
+            first_match = re.search(r"^XUI_WEB_BASE_PATH=(/.{43}/)$", first_content, re.MULTILINE)
+            second_match = re.search(r"^XUI_WEB_BASE_PATH=(/.{43}/)$", second_content, re.MULTILINE)
+
+            self.assertIsNotNone(first_match)
+            self.assertIsNotNone(second_match)
+            self.assertRegex(first_match.group(1), r"^/[A-Za-z0-9_-]{43}/$")
+            self.assertNotEqual(first_match.group(1), second_match.group(1))
+            if os.name == "posix":
+                self.assertEqual(first.stat().st_mode & 0o777, 0o600)
+
+    def test_partial_install_base_path_is_created_once_and_preserved(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            credentials = Path(temp_dir) / "panel-credentials.env"
+            credentials.write_text(
+                "XUI_USERNAME=0123456789\nXUI_PASSWORD=" + "a" * 32 + "\n",
+                encoding="ascii",
+            )
+            with mock.patch.object(installer, "_validate_generated_credentials"):
+                first = installer.ensure_panel_base_path(credentials)
+                content_after_first = credentials.read_text(encoding="ascii")
+                second = installer.ensure_panel_base_path(credentials)
+
+            self.assertRegex(first, r"^/[A-Za-z0-9_-]{43}/$")
+            self.assertEqual(first, second)
+            self.assertEqual(content_after_first.count("XUI_WEB_BASE_PATH="), 1)
+            self.assertIn(f"XUI_WEB_BASE_PATH={first}\n", content_after_first)
+            self.assertIn("XUI_USERNAME=0123456789\n", content_after_first)
+            self.assertIn(f"XUI_PASSWORD={'a' * 32}\n", content_after_first)
 
     def test_feed_timer_defaults_to_five_minutes_with_one_second_accuracy(self):
         root = Path(__file__).resolve().parents[1]

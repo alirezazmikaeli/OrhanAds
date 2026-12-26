@@ -2424,10 +2424,19 @@ def extract_release(archive: Path, destination: Path, architecture: str) -> None
 def generate_panel_credentials(output: Path) -> None:
     username = secrets.token_hex(5)
     password = secrets.token_urlsafe(24)
+    web_base_path = generate_panel_base_path()
     _private_write(
         output,
-        f"XUI_USERNAME={username}\nXUI_PASSWORD={password}\n".encode("ascii"),
+        (
+            f"XUI_USERNAME={username}\n"
+            f"XUI_PASSWORD={password}\n"
+            f"XUI_WEB_BASE_PATH={web_base_path}\n"
+        ).encode("ascii"),
     )
+
+
+def generate_panel_base_path() -> str:
+    return f"/{secrets.token_urlsafe(32)}/"
 
 
 def check_xray_compatibility(xray: Path) -> None:
@@ -2470,10 +2479,27 @@ def _validate_generated_credentials(path: Path) -> None:
         info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1
     ):
         _fail("The incomplete installation marker is not protected.")
-    if not re.fullmatch(
-        rb"XUI_USERNAME=[a-f0-9]{10}\nXUI_PASSWORD=[A-Za-z0-9_-]{32}\n", raw
-    ):
+    legacy_format = rb"XUI_USERNAME=[a-f0-9]{10}\nXUI_PASSWORD=[A-Za-z0-9_-]{32}\n"
+    current_format = (
+        legacy_format
+        + rb"XUI_WEB_BASE_PATH=/[A-Za-z0-9_-]{43}/\n"
+    )
+    if not (re.fullmatch(legacy_format, raw) or re.fullmatch(current_format, raw)):
         _fail("The incomplete installation marker is invalid.")
+
+
+def ensure_panel_base_path(path: Path) -> str:
+    _validate_generated_credentials(path)
+    raw = path.read_bytes()
+    match = re.search(rb"^XUI_WEB_BASE_PATH=(/[A-Za-z0-9_-]{43}/)\n$", raw, re.MULTILINE)
+    if match:
+        return match.group(1).decode("ascii")
+    web_base_path = generate_panel_base_path()
+    _private_write(
+        path,
+        raw + f"XUI_WEB_BASE_PATH={web_base_path}\n".encode("ascii"),
+    )
+    return web_base_path
 
 
 def inspect_existing(
@@ -2595,6 +2621,8 @@ def main() -> int:
     extract.add_argument("--arch", required=True)
     credentials = subparsers.add_parser("panel-credentials")
     credentials.add_argument("--output", type=Path, required=True)
+    base_path = subparsers.add_parser("ensure-panel-base-path")
+    base_path.add_argument("--credentials", type=Path, required=True)
     default_template = subparsers.add_parser("verify-default-template")
     default_template.add_argument("--file", type=Path, required=True)
     args = parser.parse_args()
@@ -2656,6 +2684,8 @@ def main() -> int:
             extract_release(args.archive, args.destination, args.arch)
         elif args.command == "panel-credentials":
             generate_panel_credentials(args.output)
+        elif args.command == "ensure-panel-base-path":
+            print(ensure_panel_base_path(args.credentials))
         elif args.command == "verify-default-template":
             _read_default_template(args.file)
             print("Verified pinned Sanaei default template.")

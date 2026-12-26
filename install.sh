@@ -264,8 +264,9 @@ if (( EXISTING == 0 )); then
     # shellcheck disable=SC1091
     source "${TMP_DIR}/panel-credentials.env"
     if ! /usr/local/x-ui/x-ui setting -username "${XUI_USERNAME}" \
-        -password "${XUI_PASSWORD}" >/dev/null 2>&1; then
-        die "Could not set the generated Sanaei panel credentials."
+        -password "${XUI_PASSWORD}" \
+        -webBasePath "${XUI_WEB_BASE_PATH}" >/dev/null 2>&1; then
+        die "Could not set the generated Sanaei panel credentials and base path."
     fi
     systemctl is-active --quiet "${SERVICE}" || die "The Sanaei service stopped during initialization."
 fi
@@ -279,11 +280,15 @@ if (( RESUME_PARTIAL == 1 )); then
         --template-fallback "${DEFAULT_TEMPLATE}")"
     [[ -s "${initial_db_backup}" && -s "${initial_template_backup}" ]] \
         || die "Could not back up the partial Sanaei database before resuming setup."
+    XUI_WEB_BASE_PATH="$(python3 "${HELPER}" ensure-panel-base-path \
+        --credentials /etc/x-ui/panel-credentials.env)" \
+        || die "Could not preserve or create the partial installation's panel path."
     # shellcheck disable=SC1091
     source /etc/x-ui/panel-credentials.env
     if ! /usr/local/x-ui/x-ui setting -username "${XUI_USERNAME}" \
-        -password "${XUI_PASSWORD}" >/dev/null 2>&1; then
-        die "Could not restore the generated Sanaei panel credentials."
+        -password "${XUI_PASSWORD}" \
+        -webBasePath "${XUI_WEB_BASE_PATH}" >/dev/null 2>&1; then
+        die "Could not restore the generated Sanaei panel credentials and base path."
     fi
 fi
 
@@ -399,6 +404,8 @@ if (( EXISTING == 0 || RESUME_PARTIAL == 1 )); then
     [[ -n "${panel_path}" ]] || panel_path="/"
     [[ "${panel_path}" == /* ]] || panel_path="/${panel_path}"
     [[ "${panel_path}" == */ ]] || panel_path+="/"
+    [[ "${panel_path}" == "${XUI_WEB_BASE_PATH}" ]] \
+        || die "Sanaei did not persist the generated panel base path."
     panel_scheme="http"
     if grep -Fxq 'Panel is secure with SSL' <<<"${panel_settings}"; then
         panel_scheme="https"
