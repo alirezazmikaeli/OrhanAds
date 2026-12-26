@@ -11,7 +11,7 @@
   bootstrap="$(mktemp)" || exit 1
   trap 'rm -f "$bootstrap"' EXIT
   curl -fsSL --proto '=https' --tlsv1.2 \
-    'https://raw.githubusercontent.com/tayebeh4637025-lab/Orhan-Ads/main/bootstrap.sh' \
+    'https://raw.githubusercontent.com/alirezazmikaeli/OrhanAds/main/bootstrap.sh' \
     -o "$bootstrap" &&
     sudo bash "$bootstrap" --remove-installation
 )
@@ -24,7 +24,7 @@
   bootstrap="$(mktemp)" || exit 1
   trap 'rm -f "$bootstrap"' EXIT
   curl -fsSL --proto '=https' --tlsv1.2 \
-    'https://raw.githubusercontent.com/tayebeh4637025-lab/Orhan-Ads/main/bootstrap.sh' \
+    'https://raw.githubusercontent.com/alirezazmikaeli/OrhanAds/main/bootstrap.sh' \
     -o "$bootstrap" &&
     sudo bash "$bootstrap"
 )
@@ -48,8 +48,8 @@ sudo tar -tf /root/fragment-ads-recovery-<timestamp>-<pid>/server-files.tar
 در نصب تازه، bootstrap یک inbound واقعی و client قابل‌مدیریت در بخش Inbounds/Clients پنل Sanaei می‌سازد: VLESS روی TCP/8080، امنیت `none` و TCP HTTP header با Host برابر `tgju.org` و path برابر `/`. UUID در هر نصب تازه تصادفی است؛ اجرای دوبارهٔ installer روی نصب سازگار نیز اگر inbound پنل موجود نباشد آن را بدون ایجاد ردیف تکراری اضافه می‌کند. اگر پورت 8080 از قبل در پنل استفاده شده باشد، تنظیم موجود حفظ می‌شود و inbound پیش‌فرض اضافه نمی‌شود. شمارنده‌های upload و download خروجی Xray نیز به‌طور پیش‌فرض فعال هستند. هیچ IP عمومی سرور یا UUID ثابت و اطلاعات کاربری واقعی در مخزن نیست. پس از افزودن حداقل یک feed، قانون نمونهٔ مسیریابی از `domain:replace-this.example` استفاده می‌کند؛ می‌توانید placeholder را در تنظیمات Xray پنل با دامنهٔ خود جایگزین کنید.
 
 ```bash
-git clone https://github.com/tayebeh4637025-lab/Orhan-Ads.git
-cd Orhan-Ads
+git clone https://github.com/alirezazmikaeli/OrhanAds.git
+cd OrhanAds
 bash scripts/build-panel.sh
 ```
 

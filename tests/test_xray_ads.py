@@ -1467,7 +1467,7 @@ class StorageAndDatabaseTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn(
-            "https://raw.githubusercontent.com/tayebeh4637025-lab/Orhan-Ads/"
+            "https://raw.githubusercontent.com/alirezazmikaeli/OrhanAds/"
             "main/bootstrap.sh' \\",
             readme,
         )
@@ -1478,7 +1478,19 @@ class StorageAndDatabaseTests(unittest.TestCase):
         self.assertNotIn("URL HTTPS و فشردن Enter", readme)
         self.assertIn("--remove-installation", readme)
         self.assertIn(
-            'ARCHIVE_URL="https://codeload.github.com/tayebeh4637025-lab/Orhan-Ads/tar.gz/${SOURCE_REF}"',
+            'ARCHIVE_URL="https://codeload.github.com/alirezazmikaeli/OrhanAds/tar.gz/${SOURCE_REF}"',
+            bootstrap,
+        )
+        self.assertIn(
+            "git clone https://github.com/alirezazmikaeli/OrhanAds.git",
+            readme,
+        )
+        self.assertNotIn(
+            "https://raw.githubusercontent.com/tayebeh4637025-lab/Orhan-Ads/",
+            readme,
+        )
+        self.assertNotIn(
+            "https://codeload.github.com/tayebeh4637025-lab/Orhan-Ads/",
             bootstrap,
         )
         self.assertIn('SOURCE_REF="main"', bootstrap)
