@@ -969,6 +969,62 @@ class FeedRefreshTests(unittest.TestCase):
 
 
 class RoutingTests(unittest.TestCase):
+    def test_routes_ads_to_configured_proxy_outbounds_without_feed_endpoints(self):
+        template = template_fixture()
+        proxies = [
+            {"tag": "orhan-proxy-1", "protocol": "socks", "settings": {"servers": []}},
+            {"tag": "orhan-proxy-2", "protocol": "vless", "settings": {"vnext": []}},
+        ]
+        unrelated = {
+            "tag": "custom-proxy",
+            "protocol": "socks",
+            "settings": {"servers": []},
+        }
+        template["outbounds"].extend(copy.deepcopy(proxies) + [unrelated])
+
+        result = installer.prepare_template(template, [])
+
+        balancer = next(
+            item
+            for item in result["routing"]["balancers"]
+            if item.get("tag") == installer.BALANCER_TAG
+        )
+        ads_rules = [
+            rule
+            for rule in result["routing"]["rules"]
+            if rule.get("balancerTag") == installer.BALANCER_TAG
+        ]
+        self.assertEqual(
+            balancer["selector"],
+            ["ads-egress-", installer.PROXY_OUTBOUND_TAG_PREFIX],
+        )
+        self.assertEqual(
+            {
+                outbound["tag"]
+                for outbound in result["outbounds"]
+                if outbound.get("tag", "").startswith(
+                    installer.PROXY_OUTBOUND_TAG_PREFIX
+                )
+            },
+            {"orhan-proxy-1", "orhan-proxy-2"},
+        )
+        self.assertEqual(len(ads_rules), 2)
+        self.assertEqual(result["routing"]["finalTag"], "direct")
+        self.assertIn(unrelated, result["outbounds"])
+        self.assertTrue(
+            all(
+                rule.get("outboundTag") == "blocked"
+                for rule in result["routing"]["rules"]
+                if rule.get("ip") == ["geoip:private"]
+                or rule.get("protocol") == ["bittorrent"]
+            )
+        )
+        self.assertIn(
+            {"domain": ["domain:example.org"], "outboundTag": "direct", "type": "field"},
+            result["routing"]["rules"],
+        )
+        self.assertEqual(installer.prepare_template(copy.deepcopy(result), []), result)
+
     def test_routes_only_ads_to_balancer_and_preserves_guards_and_direct_fallback(self):
         result = installer.prepare_template(template_fixture(), installer.parse_feed(json.dumps(feed_doc()).encode()))
         rules = result["routing"]["rules"]
@@ -1025,7 +1081,10 @@ class RoutingTests(unittest.TestCase):
                 )
             )
         )
-        self.assertEqual(result["routing"]["balancers"][0]["selector"], ["ads-egress-"])
+        self.assertEqual(
+            result["routing"]["balancers"][0]["selector"],
+            ["ads-egress-", installer.PROXY_OUTBOUND_TAG_PREFIX],
+        )
         self.assertEqual(result["routing"]["balancers"][0]["strategy"], {"type": "random"})
         self.assertEqual(result["outbounds"][0]["tag"], "direct")
         self.assertEqual(len([item for item in result["outbounds"] if item.get("protocol") == "vless"]), 5)
@@ -1516,7 +1575,10 @@ class StorageAndDatabaseTests(unittest.TestCase):
             if item.get("tag") == installer.BALANCER_TAG
         ]
         self.assertEqual(len(balancers), 1)
-        self.assertEqual(balancers[0]["selector"], ["ads-egress-"])
+        self.assertEqual(
+            balancers[0]["selector"],
+            ["ads-egress-", installer.PROXY_OUTBOUND_TAG_PREFIX],
+        )
         self.assertEqual(balancers[0]["strategy"], {"type": "random"})
         domain_rules = [
             rule

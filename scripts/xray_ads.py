@@ -47,6 +47,7 @@ MANAGED_TAG_RE = re.compile(
     r"ads-(?:egress|transport)-(?:[0-9a-f]{16}-)?[1-9][0-9]*$"
 )
 BALANCER_TAG = "ads-balancer"
+PROXY_OUTBOUND_TAG_PREFIX = "orhan-proxy-"
 LEGACY_DIALER_TAG = "legacy-vless-transport"
 SOCIAL_GEOSITE_CATEGORIES = (
     "CATEGORY-SOCIAL-MEDIA-NON-CN",
@@ -165,6 +166,10 @@ def _read_default_template(path: Path) -> tuple[bytes, Any]:
     ] if isinstance(balancers, list) else []
     if len(default_domain_rules) != 1 or len(default_balancers) != 1:
         _fail("The bundled Sanaei default egress route is invalid.")
+    default_balancers[0]["selector"] = [
+        "ads-egress-",
+        PROXY_OUTBOUND_TAG_PREFIX,
+    ]
     return raw, template
 
 
@@ -1780,6 +1785,13 @@ def prepare_template(template: Any, endpoints: list[dict[str, Any]]) -> dict[str
     ):
         _fail("A routing rule before the safety guards could bypass ads-only routing.")
 
+    has_ad_egress = bool(endpoints) or any(
+        isinstance(item, dict)
+        and isinstance(item.get("tag"), str)
+        and item["tag"].startswith(PROXY_OUTBOUND_TAG_PREFIX)
+        for item in outbounds
+    )
+
     def managed_rule(rule: dict[str, Any]) -> bool:
         if rule.get("outboundTag") in {blocked_tag, "ads-egress"} or rule.get("balancerTag") == BALANCER_TAG:
             tokens = set(_values(rule, "domain")) | set(_values(rule, "ip"))
@@ -1798,7 +1810,7 @@ def prepare_template(template: Any, endpoints: list[dict[str, Any]]) -> dict[str
             and DEFAULT_ADS_DOMAIN in _values(rule, "domain")
         )
     ]
-    if not endpoints:
+    if not has_ad_egress:
         rules[:] = [rule for rule in rules if rule.get("balancerTag") != BALANCER_TAG]
     if catchall:
         rules[:] = [rule for rule in rules if _has_match(rule)]
@@ -1817,7 +1829,7 @@ def prepare_template(template: Any, endpoints: list[dict[str, Any]]) -> dict[str
     )
     insertion = max(private_indices + torrent_indices) + 1
     rules[insertion:insertion] = blocked_rules
-    if endpoints:
+    if has_ad_egress:
         rules.insert(
             insertion + len(blocked_rules),
             {
@@ -1844,11 +1856,11 @@ def prepare_template(template: Any, endpoints: list[dict[str, Any]]) -> dict[str
         item for item in balancers
         if not (isinstance(item, dict) and item.get("tag") == BALANCER_TAG)
     ]
-    if endpoints:
+    if has_ad_egress:
         balancers.append(
             {
                 "tag": BALANCER_TAG,
-                "selector": ["ads-egress-"],
+                "selector": ["ads-egress-", PROXY_OUTBOUND_TAG_PREFIX],
                 "strategy": {"type": "random"},
             }
         )
