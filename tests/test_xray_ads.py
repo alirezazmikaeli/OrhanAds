@@ -1526,6 +1526,23 @@ class StorageAndDatabaseTests(unittest.TestCase):
         self.assertNotIn("run-with-build-memory.py", build_script)
         self.assertIn("PANEL_AMD64_SHA256", binary_download)
         self.assertIn("PANEL_ARM64_SHA256", binary_download)
+        self.assertIn(
+            'PANEL_RELEASE_TAG="fragment-ads-panel-v3.4.2-29ee110a2f9dbba56aea8d1bfd6062dff2e9b02e"',
+            binary_download,
+        )
+        self.assertIn(
+            'PANEL_RELEASE_BASE="https://github.com/alirezazmikaeli/OrhanAds/releases/download/${PANEL_RELEASE_TAG}"',
+            binary_download,
+        )
+        self.assertIn(
+            'PANEL_AMD64_SHA256="ad48e3ee5b5f3d545612e14405312c2a2be25061ece0dcf9e271b31881f44c4c"',
+            binary_download,
+        )
+        self.assertIn(
+            'PANEL_ARM64_SHA256="54f0f6fc425e1ccb70de144c9f369408a34cdcd17b0735b2009503fbee27f10a"',
+            binary_download,
+        )
+        self.assertNotIn("tayebeh4637025-lab/Orhan-Ads", binary_download)
         self.assertIn("sha256sum --check --status -", binary_download)
         self.assertIn("releases/download/${PANEL_RELEASE_TAG}", binary_download)
         self.assertIn('"${PANEL_RELEASE_BASE}/SHA256SUMS"', binary_download)

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-PANEL_RELEASE_TAG="fragment-ads-panel-v3.4.2-62e45b043b770ba910af3cb71f3c5548de6f8151"
-PANEL_RELEASE_BASE="https://github.com/tayebeh4637025-lab/Orhan-Ads/releases/download/${PANEL_RELEASE_TAG}"
-PANEL_AMD64_SHA256="15f2dc40b0795df9584594af707ac9b1ad6e219dde106a0e9ecc96b364433f0e"
-PANEL_ARM64_SHA256="6406d27a20bf179509c7ca9bfaed794955a178d076e26b80e986ac3556cd4fff"
+PANEL_RELEASE_TAG="fragment-ads-panel-v3.4.2-29ee110a2f9dbba56aea8d1bfd6062dff2e9b02e"
+PANEL_RELEASE_BASE="https://github.com/alirezazmikaeli/OrhanAds/releases/download/${PANEL_RELEASE_TAG}"
+PANEL_AMD64_SHA256="ad48e3ee5b5f3d545612e14405312c2a2be25061ece0dcf9e271b31881f44c4c"
+PANEL_ARM64_SHA256="54f0f6fc425e1ccb70de144c9f369408a34cdcd17b0735b2009503fbee27f10a"
 DOWNLOAD_PATH=""
 SUMS_PATH=""
 
