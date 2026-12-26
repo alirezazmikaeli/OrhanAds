@@ -125,11 +125,22 @@ def record_sync_status(
         feed_url_hashes = {}
     if success:
         feeds = xray_ads.read_feed_catalog(FEEDS_FILE, allow_missing=True)
-        feed_last_success = {feed["id"]: now for feed in feeds}
-        feed_url_hashes = {
-            feed["id"]: hashlib.sha256(feed["url"].encode("utf-8")).hexdigest()
+        feed_last_success = {
+            feed["id"]: feed_last_success[feed["id"]]
             for feed in feeds
+            if not feed["enabled"] and feed["id"] in feed_last_success
         }
+        feed_url_hashes = {
+            feed["id"]: feed_url_hashes[feed["id"]]
+            for feed in feeds
+            if not feed["enabled"] and feed["id"] in feed_url_hashes
+        }
+        for feed in feeds:
+            if feed["enabled"]:
+                feed_last_success[feed["id"]] = now
+                feed_url_hashes[feed["id"]] = hashlib.sha256(
+                    feed["url"].encode("utf-8")
+                ).hexdigest()
     result["feed_last_success_at"] = feed_last_success
     result["feed_url_sha256"] = feed_url_hashes
     _write_json(status_path, result)
@@ -338,7 +349,7 @@ def _read_sync_state() -> dict[str, Any]:
         return {}
 
 
-def _feed_table_records() -> list[dict[str, str]]:
+def _feed_table_records() -> list[dict[str, Any]]:
     feeds = xray_ads.read_feed_catalog(FEEDS_FILE, allow_missing=True)
     sync_state = _read_sync_state()
     per_feed = sync_state.get("feed_last_success_at")
@@ -357,6 +368,7 @@ def _feed_table_records() -> list[dict[str, str]]:
         records.append({
             "id": feed["id"],
             "status": "configured",
+            "enabled": feed["enabled"],
             "domain": domain,
             "last_updated_at": (
                 _utc_timestamp(last_updated)
@@ -616,7 +628,7 @@ def remove_feed(
     catalog_file: Path | None = None,
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
     updater: Callable[[], None] | None = None,
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     catalog_file = FEEDS_FILE if catalog_file is None else catalog_file
     old_feeds = xray_ads.read_feed_catalog(catalog_file)
     old_bytes = catalog_file.read_bytes()
@@ -670,6 +682,7 @@ def dispatch(request: Any) -> dict[str, Any]:
         "list_feeds": {"action"},
         "add_feed": {"action", "url"},
         "replace_feed": {"action", "feed_id", "url"},
+        "set_feed_enabled": {"action", "feed_id", "enabled"},
         "remove_feed": {"action", "feed_id"},
         "apply": {"action"},
         "status": {"action"},
@@ -693,6 +706,19 @@ def dispatch(request: Any) -> dict[str, Any]:
             FEEDS_FILE, request.get("feed_id"), request.get("url")
         )
         append_event(EVENTS_FILE, {"time": _now(), "event": "feed_replaced", "feed_id": result["id"]})
+        return {"feed": result}
+    if action == "set_feed_enabled":
+        result = xray_ads.set_feed_enabled(
+            FEEDS_FILE, request.get("feed_id"), request.get("enabled")
+        )
+        append_event(
+            EVENTS_FILE,
+            {
+                "time": _now(),
+                "event": "feed_enabled" if result["enabled"] else "feed_disabled",
+                "feed_id": result["id"],
+            },
+        )
         return {"feed": result}
     if action == "remove_feed":
         feed_id = request.get("feed_id")

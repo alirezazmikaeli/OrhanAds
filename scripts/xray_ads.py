@@ -1469,7 +1469,7 @@ def parse_feed(payload: bytes) -> list[dict[str, Any]]:
     return result
 
 
-def read_feed_catalog(path: Path, *, allow_missing: bool = False) -> list[dict[str, str]]:
+def read_feed_catalog(path: Path, *, allow_missing: bool = False) -> list[dict[str, Any]]:
     if path.is_symlink():
         _fail("The saved feed catalog is unsafe.")
     if not path.exists():
@@ -1509,38 +1509,56 @@ def read_feed_catalog(path: Path, *, allow_missing: bool = False) -> list[dict[s
         or not isinstance(document.get("feeds"), list)
     ):
         _fail("The saved feed catalog has an unsupported format.")
-    result: list[dict[str, str]] = []
+    result: list[dict[str, Any]] = []
     seen: set[str] = set()
     for item in document["feeds"]:
         if (
             not isinstance(item, dict)
-            or set(item) != {"id", "url"}
+            or set(item) - {"id", "url", "enabled"}
+            or not {"id", "url"}.issubset(item)
             or not isinstance(item.get("id"), str)
             or not re.fullmatch(r"[a-f0-9]{16}", item["id"])
             or item["id"] in seen
+            or ("enabled" in item and not isinstance(item["enabled"], bool))
         ):
             _fail("The saved feed catalog contains an invalid entry.")
         seen.add(item["id"])
         url = validate_feed_url(item.get("url"), resolve=False)
-        result.append({"id": item["id"], "url": url})
+        result.append({
+            "id": item["id"],
+            "url": url,
+            "enabled": item.get("enabled", True),
+        })
     return result
 
 
-def write_feed_catalog(path: Path, feeds: list[dict[str, str]]) -> None:
+def write_feed_catalog(path: Path, feeds: list[dict[str, Any]]) -> None:
     if path.is_symlink():
         _fail("Refusing to write through a symbolic link.")
     if any(
         not isinstance(item, dict)
-        or set(item) != {"id", "url"}
+        or set(item) - {"id", "url", "enabled"}
+        or not {"id", "url"}.issubset(item)
         or not isinstance(item.get("id"), str)
         or not re.fullmatch(r"[a-f0-9]{16}", item["id"])
+        or ("enabled" in item and not isinstance(item["enabled"], bool))
         for item in feeds
     ) or len({item["id"] for item in feeds}) != len(feeds):
         _fail("The feed catalog entries are invalid.")
     for item in feeds:
         validate_feed_url(item["url"], resolve=False)
     encoded = json.dumps(
-        {"version": 1, "feeds": feeds},
+        {
+            "version": 1,
+            "feeds": [
+                {
+                    "id": item["id"],
+                    "url": item["url"],
+                    "enabled": item.get("enabled", True),
+                }
+                for item in feeds
+            ],
+        },
         separators=(",", ":"), ensure_ascii=False,
     ).encode("utf-8") + b"\n"
     if len(encoded) > FEED_CATALOG_LIMIT:
@@ -1548,8 +1566,15 @@ def write_feed_catalog(path: Path, feeds: list[dict[str, str]]) -> None:
     _private_write(path, encoded)
 
 
-def redacted_feed_list(feeds: list[dict[str, str]]) -> list[dict[str, str]]:
-    return [{"id": item["id"], "status": "configured"} for item in feeds]
+def redacted_feed_list(feeds: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": item["id"],
+            "status": "configured",
+            "enabled": item.get("enabled", True),
+        }
+        for item in feeds
+    ]
 
 
 def _validate_feed_payload(url: str) -> None:
@@ -1557,17 +1582,17 @@ def _validate_feed_payload(url: str) -> None:
     parse_feed(payload)
 
 
-def add_feed_to_catalog(path: Path, url: str) -> dict[str, str]:
+def add_feed_to_catalog(path: Path, url: str) -> dict[str, Any]:
     checked_url = validate_feed_url(url)
     _validate_feed_payload(checked_url)
     feeds = read_feed_catalog(path, allow_missing=True)
-    entry = {"id": secrets.token_hex(8), "url": checked_url}
+    entry = {"id": secrets.token_hex(8), "url": checked_url, "enabled": True}
     feeds.append(entry)
     write_feed_catalog(path, feeds)
-    return {"id": entry["id"], "status": "configured"}
+    return {"id": entry["id"], "status": "configured", "enabled": True}
 
 
-def replace_feed_in_catalog(path: Path, feed_id: str, url: str) -> dict[str, str]:
+def replace_feed_in_catalog(path: Path, feed_id: str, url: str) -> dict[str, Any]:
     if not isinstance(feed_id, str) or not re.fullmatch(r"[a-f0-9]{16}", feed_id):
         _fail("The selected feed ID is invalid.")
     checked_url = validate_feed_url(url)
@@ -1577,11 +1602,33 @@ def replace_feed_in_catalog(path: Path, feed_id: str, url: str) -> dict[str, str
         if entry["id"] == feed_id:
             entry["url"] = checked_url
             write_feed_catalog(path, feeds)
-            return {"id": feed_id, "status": "configured"}
+            return {
+                "id": feed_id,
+                "status": "configured",
+                "enabled": entry.get("enabled", True),
+            }
     _fail("The selected feed does not exist.")
 
 
-def remove_feed_from_catalog(path: Path, feed_id: str) -> list[dict[str, str]]:
+def set_feed_enabled(path: Path, feed_id: str, enabled: Any) -> dict[str, Any]:
+    if not isinstance(feed_id, str) or not re.fullmatch(r"[a-f0-9]{16}", feed_id):
+        _fail("The selected feed ID is invalid.")
+    if not isinstance(enabled, bool):
+        _fail("The feed enabled value must be a boolean.")
+    feeds = read_feed_catalog(path)
+    for entry in feeds:
+        if entry["id"] == feed_id:
+            entry["enabled"] = enabled
+            write_feed_catalog(path, feeds)
+            return {
+                "id": feed_id,
+                "status": "configured",
+                "enabled": enabled,
+            }
+    _fail("The selected feed does not exist.")
+
+
+def remove_feed_from_catalog(path: Path, feed_id: str) -> list[dict[str, Any]]:
     if not isinstance(feed_id, str) or not re.fullmatch(r"[a-f0-9]{16}", feed_id):
         _fail("The selected feed ID is invalid.")
     feeds = read_feed_catalog(path)
@@ -1597,7 +1644,10 @@ def initialize_feed_catalog(url_file: Path, catalog_file: Path) -> None:
         _fail("A feed catalog already exists; refusing to overwrite it.")
     url = read_feed_url(url_file)
     _validate_feed_payload(url)
-    write_feed_catalog(catalog_file, [{"id": secrets.token_hex(8), "url": url}])
+    write_feed_catalog(
+        catalog_file,
+        [{"id": secrets.token_hex(8), "url": url, "enabled": True}],
+    )
 
 
 def initialize_empty_feed_catalog(catalog_file: Path) -> None:
@@ -1649,6 +1699,8 @@ def prepare_from_feed_catalog(
     feeds = read_feed_catalog(catalog_path)
     endpoints: list[dict[str, Any]] = []
     for feed in feeds:
+        if not feed["enabled"]:
+            continue
         url = validate_feed_url(feed["url"])
         payload = _read_url(url, FEED_LIMIT)
         endpoints.extend(_namespace_feed_endpoints(feed["id"], parse_feed(payload)))

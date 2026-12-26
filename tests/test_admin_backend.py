@@ -241,12 +241,27 @@ class AdminBackendTests(unittest.TestCase):
                     "feed_id": feed_id,
                     "url": "https://feeds.example/new?token=also-secret",
                 })
+                disabled = admin_backend.dispatch({
+                    "action": "set_feed_enabled",
+                    "feed_id": feed_id,
+                    "enabled": False,
+                })
+                listing = admin_backend.dispatch({"action": "list_feeds"})
+                enabled = admin_backend.dispatch({
+                    "action": "set_feed_enabled",
+                    "feed_id": feed_id,
+                    "enabled": True,
+                })
                 removed = admin_backend.dispatch({"action": "remove_feed", "feed_id": feed_id})
 
-            output = json.dumps([added, listing, replacement, removed])
+            output = json.dumps([added, listing, replacement, disabled, enabled, removed])
             self.assertNotIn(secret_url, output)
             self.assertNotIn("also-secret", output)
             self.assertEqual(listing["feeds"][0]["id"], feed_id)
+            self.assertFalse(disabled["feed"]["enabled"])
+            self.assertFalse(listing["feeds"][0]["enabled"])
+            self.assertTrue(enabled["feed"]["enabled"])
+            self.assertNotIn("url", disabled["feed"])
             self.assertNotIn("url", listing["feeds"][0])
             self.assertEqual(removed["feeds"], [])
             event_text = (root / "events.json").read_text(encoding="utf-8")
@@ -259,7 +274,7 @@ class AdminBackendTests(unittest.TestCase):
             catalog = root / "feeds.json"
             feeds = [
                 {"id": "0123456789abcdef", "url": "https://feed.example/path?token=secret"},
-                {"id": "fedcba9876543210", "url": "https://other.example/config.json"},
+                {"id": "fedcba9876543210", "url": "https://other.example/config.json", "enabled": False},
             ]
             xray_ads.write_feed_catalog(catalog, feeds)
             state = root / "status.json"
@@ -291,17 +306,63 @@ class AdminBackendTests(unittest.TestCase):
             {
                 "id": "0123456789abcdef",
                 "status": "configured",
+                "enabled": True,
                 "domain": "feed.example",
                 "last_updated_at": "2026-12-21T13:45:00+00:00",
             },
             {
                 "id": "fedcba9876543210",
                 "status": "configured",
+                "enabled": False,
                 "domain": "other.example",
                 "last_updated_at": "never",
             },
         ])
         self.assertNotIn("secret", json.dumps(result))
+
+    def test_successful_sync_does_not_refresh_disabled_feed_history(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            catalog = root / "feeds.json"
+            xray_ads.write_feed_catalog(catalog, [
+                {"id": "0123456789abcdef", "url": "https://active.example/feed"},
+                {
+                    "id": "fedcba9876543210",
+                    "url": "https://disabled.example/feed",
+                    "enabled": False,
+                },
+            ])
+            status = root / "status.json"
+            events = root / "events.json"
+            old_time = "2026-12-20T12:00:00+00:00"
+            admin_backend._write_json(status, {
+                "feed_last_success_at": {
+                    "0123456789abcdef": old_time,
+                    "fedcba9876543210": old_time,
+                },
+                "feed_url_sha256": {
+                    "0123456789abcdef": "old-active-hash",
+                    "fedcba9876543210": "old-disabled-hash",
+                },
+            })
+            with (
+                mock.patch.object(admin_backend, "FEEDS_FILE", catalog),
+                mock.patch.object(admin_backend, "_now", return_value="2026-12-26T12:00:00+00:00"),
+            ):
+                admin_backend.record_sync_status(status, events, success=True)
+
+            saved = admin_backend._read_json(status)
+            self.assertEqual(
+                saved["feed_last_success_at"],
+                {
+                    "0123456789abcdef": "2026-12-26T12:00:00+00:00",
+                    "fedcba9876543210": old_time,
+                },
+            )
+            self.assertEqual(
+                saved["feed_url_sha256"]["fedcba9876543210"],
+                "old-disabled-hash",
+            )
 
     def test_system_timezone_uses_valid_operating_system_setting(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -356,7 +417,7 @@ class AdminBackendTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             catalog = root / "feeds.json"
-            original = [{"id": "0123456789abcdef", "url": "https://feed.example/config.json"}]
+            original = [{"id": "0123456789abcdef", "url": "https://feed.example/config.json", "enabled": True}]
             xray_ads.write_feed_catalog(catalog, original)
             with (
                 mock.patch.object(admin_backend, "_timer_state", return_value=(True, True)),
@@ -391,7 +452,7 @@ class AdminBackendTests(unittest.TestCase):
         ):
             with self.subTest(was_active=was_active), tempfile.TemporaryDirectory() as temp_dir:
                 catalog = Path(temp_dir) / "feeds.json"
-                original = [{"id": "0123456789abcdef", "url": "https://feed.example/config.json"}]
+                original = [{"id": "0123456789abcdef", "url": "https://feed.example/config.json", "enabled": True}]
                 xray_ads.write_feed_catalog(catalog, original)
                 service = {"active": was_active}
                 calls = []
@@ -516,8 +577,8 @@ class AdminBackendTests(unittest.TestCase):
             catalog = root / "feeds.json"
             rollback_file = root / ".feeds-rollback.json"
             events = root / "events.json"
-            original = [{"id": "0123456789abcdef", "url": "https://old.example/config"}]
-            restored = [{"id": "fedcba9876543210", "url": "https://new.example/config"}]
+            original = [{"id": "0123456789abcdef", "url": "https://old.example/config", "enabled": True}]
+            restored = [{"id": "fedcba9876543210", "url": "https://new.example/config", "enabled": True}]
             xray_ads.write_feed_catalog(catalog, original)
             xray_ads.write_feed_catalog(backup_dir / "ads-feeds.json", restored)
             original_bytes = catalog.read_bytes()
@@ -580,7 +641,7 @@ class AdminBackendTests(unittest.TestCase):
             backup_dir = root / "backups" / backup_id
             backup_dir.mkdir(parents=True)
             catalog = root / "feeds.json"
-            old = [{"id": "0123456789abcdef", "url": "https://old.example/private"}]
+            old = [{"id": "0123456789abcdef", "url": "https://old.example/private", "enabled": True}]
             newer = [{"id": "fedcba9876543210", "url": "https://new.example/private"}]
             xray_ads.write_feed_catalog(catalog, old)
             xray_ads.write_feed_catalog(backup_dir / "ads-feeds.json", newer)

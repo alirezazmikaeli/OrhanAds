@@ -13,7 +13,7 @@ index dbc7893..edfc7f7 100644
      {
        "name": "Server",
        "description": "System status, log retrieval, certificate generators, Xray binary management, and backup/restore. All under /panel/api/server."
-@@ -3468,6 +3472,368 @@
+@@ -3468,6 +3472,412 @@
          }
        }
      },
@@ -54,6 +54,50 @@ index dbc7893..edfc7f7 100644
 +                }
 +              }
 +            }
++          }
++        }
++      }
++    },
++    "/panel/api/feeds/enabled/{id}": {
++      "post": {
++        "tags": [
++          "Feeds"
++        ],
++        "summary": "Enable or disable one feed without exposing its URL.",
++        "operationId": "post_panel_api_feeds_enabled_id",
++        "parameters": [
++          {
++            "name": "id",
++            "in": "path",
++            "required": true,
++            "description": "Stable feed ID.",
++            "schema": {
++              "type": "string"
++            }
++          }
++        ],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": {
++                "type": "object",
++                "required": ["enabled"],
++                "properties": {
++                  "enabled": {
++                    "type": "boolean"
++                  }
++                }
++              },
++              "example": {
++                "enabled": false
++              }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful response"
 +          }
 +        }
 +      }
@@ -591,7 +635,7 @@ diff --git a/frontend/src/pages/api-docs/endpoints.ts b/frontend/src/pages/api-d
 index af2081a..b77e379 100644
 --- a/frontend/src/pages/api-docs/endpoints.ts
 +++ b/frontend/src/pages/api-docs/endpoints.ts
-@@ -248,6 +248,73 @@ export const sections: readonly Section[] = [
+@@ -248,6 +248,83 @@ export const sections: readonly Section[] = [
      ],
    },
  
@@ -640,6 +684,16 @@ index af2081a..b77e379 100644
 +        path: '/panel/api/feeds/remove/:id',
 +        summary: 'Remove one feed by stable ID without changing the other feeds.',
 +        params: [{ name: 'id', in: 'path', type: 'string', desc: 'Stable feed ID.' }],
++      },
++      {
++        method: 'POST',
++        path: '/panel/api/feeds/enabled/:id',
++        summary: 'Enable or disable one feed. The feed URL is never returned.',
++        params: [
++          { name: 'id', in: 'path', type: 'string', desc: 'Stable feed ID.' },
++          { name: 'enabled', in: 'body (json)', type: 'boolean', desc: 'Whether the feed participates in synchronization.' },
++        ],
++        body: '{\n  "enabled": false\n}',
 +      },
 +      {
 +        method: 'POST',
@@ -799,7 +853,7 @@ new file mode 100644
 index 0000000..cb5982c
 --- /dev/null
 +++ b/frontend/src/pages/feeds/FeedsPage.tsx
-@@ -0,0 +1,597 @@
+@@ -0,0 +1,622 @@
 +import { useCallback, useEffect, useMemo, useState } from 'react';
 +import axios from 'axios';
 +import { useTranslation } from 'react-i18next';
@@ -821,6 +875,7 @@ index 0000000..cb5982c
 +  Statistic,
 +  Table,
 +  Tag,
++  Switch,
 +  Typography,
 +  message,
 +} from 'antd';
@@ -851,6 +906,7 @@ index 0000000..cb5982c
 +interface FeedRecord {
 +  id: string;
 +  status?: string;
++  enabled: boolean;
 +  domain: string;
 +  last_updated_at: string;
 +}
@@ -954,6 +1010,7 @@ index 0000000..cb5982c
 +  const [feedModal, setFeedModal] = useState<{ mode: 'add' | 'replace'; feed?: FeedRecord } | null>(null);
 +  const [feedUrl, setFeedUrl] = useState('');
 +  const [savingFeed, setSavingFeed] = useState(false);
++  const [updatingFeed, setUpdatingFeed] = useState<string | null>(null);
 +  const [syncing, setSyncing] = useState(false);
 +  const [restoring, setRestoring] = useState(false);
 +  const [intervalMinutes, setIntervalMinutes] = useState(5);
@@ -1044,6 +1101,18 @@ index 0000000..cb5982c
 +    });
 +  }, [messageApi, modal, refresh, t]);
 +
++  const onFeedEnabledChange = useCallback(async (feed: FeedRecord, enabled: boolean) => {
++    setUpdatingFeed(feed.id);
++    const response = await feedRequest('POST', `${API}/enabled/${feed.id}`, { enabled });
++    setUpdatingFeed(null);
++    if (!response.success) {
++      messageApi.error(t('pages.feeds.saveFailed'));
++      return;
++    }
++    messageApi.success(t(enabled ? 'pages.feeds.enabled' : 'pages.feeds.disabled'));
++    await refresh();
++  }, [messageApi, refresh, t]);
++
 +  const onSync = useCallback(async () => {
 +    setSyncing(true);
 +    const response = await feedRequest('POST', `${API}/sync`);
@@ -1118,7 +1187,17 @@ index 0000000..cb5982c
 +      title: t('status'),
 +      dataIndex: 'status',
 +      key: 'status',
-+      render: () => <Tag color="green">{t('pages.feeds.configured')}</Tag>,
++      render: (_, feed) => (
++        <Switch
++          checked={feed.enabled}
++          checkedChildren={t('pages.feeds.enabled')}
++          unCheckedChildren={t('pages.feeds.disabled')}
++          loading={updatingFeed === feed.id}
++          disabled={updatingFeed !== null && updatingFeed !== feed.id}
++          aria-label={`${t('pages.feeds.feedId')} ${feed.id}`}
++          onChange={(enabled) => void onFeedEnabledChange(feed, enabled)}
++        />
++      ),
 +    },
 +    {
 +      title: t('pages.feeds.actions'),
@@ -1144,7 +1223,7 @@ index 0000000..cb5982c
 +        </Space>
 +      ),
 +    },
-+  ], [formatTime, isMobile, onRemove, t]);
++  ], [formatTime, isMobile, onFeedEnabledChange, onRemove, t, updatingFeed]);
 +
 +  const pageClass = useMemo(() => [
 +    'feeds-page',
@@ -1522,7 +1601,7 @@ new file mode 100644
 index 0000000..44bce4a
 --- /dev/null
 +++ b/frontend/src/test/feeds_page.test.tsx
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,174 @@
 +import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 +import axios from 'axios';
 +import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1560,6 +1639,7 @@ index 0000000..44bce4a
 +          feeds: [{
 +            id: feedId,
 +            status: 'configured',
++            enabled: true,
 +            domain: 'feed.example',
 +            last_updated_at: '2026-12-21T13:45:00+00:00',
 +          }],
@@ -1604,6 +1684,22 @@ index 0000000..44bce4a
 +    expect(await screen.findByText(expectedTime)).toBeTruthy();
 +    expect(screen.queryByText(secretURL)).toBeNull();
 +    expect(screen.queryByText(/never-render-this|config\.json/)).toBeNull();
++  });
++
++  it('persists feed enablement without sending or displaying its URL', async () => {
++    renderPage();
++    await screen.findByText(feedId);
++
++    fireEvent.click(screen.getByRole('switch', { name: `Feed ID ${feedId}` }));
++
++    await waitFor(() => {
++      expect(axios.post).toHaveBeenCalledWith(
++        `/panel/api/feeds/enabled/${feedId}`,
++        { enabled: false },
++        { headers: { 'Content-Type': 'application/json' } },
++      );
++    });
++    expect(screen.queryByText(secretURL)).toBeNull();
 +  });
 +
 +  it('retries one transient feed-list failure and loads the page', async () => {
@@ -1756,7 +1852,7 @@ new file mode 100644
 index 0000000..729e58c
 --- /dev/null
 +++ b/internal/web/controller/feed.go
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,223 @@
 +package controller
 +
 +import (
@@ -1803,6 +1899,7 @@ index 0000000..729e58c
 +	g.POST("/add", a.add)
 +	g.POST("/replace/:id", a.replace)
 +	g.POST("/remove/:id", a.remove)
++	g.POST("/enabled/:id", a.setEnabled)
 +	g.POST("/sync", a.sync)
 +	g.POST("/schedule", a.schedule)
 +	g.POST("/restore/:id", a.restore)
@@ -1935,6 +2032,25 @@ index 0000000..729e58c
 +		return
 +	}
 +	a.respond(c, "remove_feed", map[string]any{"feed_id": id}, 60*time.Second)
++}
++
++func (a *feedController) setEnabled(c *gin.Context) {
++	id := c.Param("id")
++	if !feedIDPattern.MatchString(id) {
++		jsonMsg(c, "The selected feed is invalid.", errors.New("invalid feed ID"))
++		return
++	}
++	var request struct {
++		Enabled *bool `json:"enabled"`
++	}
++	if err := decodeFeedRequest(c, &request); err != nil || request.Enabled == nil {
++		jsonMsg(c, "The feed state is invalid.", errors.New("enabled must be a boolean"))
++		return
++	}
++	a.respond(c, "set_feed_enabled", map[string]any{
++		"feed_id": id,
++		"enabled": *request.Enabled,
++	}, 60*time.Second)
 +}
 +
 +func (a *feedController) sync(c *gin.Context) {

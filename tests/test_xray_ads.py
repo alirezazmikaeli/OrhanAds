@@ -765,11 +765,47 @@ class FeedCatalogTests(unittest.TestCase):
                 [item["url"] for item in installer.read_feed_catalog(path)],
                 [urls[0], urls[2]],
             )
+            self.assertTrue(
+                all(item["enabled"] for item in installer.read_feed_catalog(path))
+            )
             redacted = json.dumps(installer.redacted_feed_list(installer.read_feed_catalog(path)))
             for url in urls:
                 self.assertNotIn(url, redacted)
             if os.name == "posix":
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_legacy_catalog_defaults_enabled_and_feed_can_be_disabled_and_reenabled(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "ads-feeds.json"
+            path.write_text(json.dumps({
+                "version": 1,
+                "feeds": [{"id": "0123456789abcdef", "url": "https://feed.example/feed"}],
+            }), encoding="utf-8")
+
+            legacy = installer.read_feed_catalog(path)
+            self.assertTrue(legacy[0]["enabled"])
+            disabled = installer.set_feed_enabled(path, legacy[0]["id"], False)
+            self.assertFalse(disabled["enabled"])
+            self.assertFalse(installer.read_feed_catalog(path)[0]["enabled"])
+            enabled = installer.set_feed_enabled(path, legacy[0]["id"], True)
+            self.assertTrue(enabled["enabled"])
+            self.assertTrue(installer.read_feed_catalog(path)[0]["enabled"])
+            self.assertNotIn("url", disabled)
+            self.assertNotIn("url", enabled)
+
+    def test_catalog_rejects_non_boolean_enabled_flags(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "ads-feeds.json"
+            path.write_text(json.dumps({
+                "version": 1,
+                "feeds": [{
+                    "id": "0123456789abcdef",
+                    "url": "https://feed.example/feed",
+                    "enabled": "false",
+                }],
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(installer.ConfigError, "invalid entry"):
+                installer.read_feed_catalog(path)
 
     def test_invalid_feed_is_rejected_before_catalog_write(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -827,6 +863,89 @@ class FeedCatalogTests(unittest.TestCase):
 
 
 class FeedRefreshTests(unittest.TestCase):
+    def test_disabled_feed_is_not_fetched_and_its_old_outbounds_are_removed(self):
+        source = (
+            Path(__file__).resolve().parents[1]
+            / "assets"
+            / "sanaei-v3.4.2-xray-template.json"
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            db = root / "x-ui.db"
+            catalog = root / "feeds.json"
+            output = root / "candidate.json"
+            feed_output = root / "feed.json"
+            template = template_fixture()
+            create_panel_seed_database(db, template)
+            installer.write_feed_catalog(catalog, [
+                {"id": "0123456789abcdef", "url": "https://enabled.example/feed"},
+                {"id": "fedcba9876543210", "url": "https://second.example/feed"},
+            ])
+            payload = json.dumps({"outbounds": [endpoint(1)]}).encode()
+
+            with (
+                mock.patch.object(
+                    installer,
+                    "_read_url",
+                    side_effect=[payload, payload, payload, payload],
+                ) as fetch,
+                mock.patch.object(installer, "validate_feed_url", side_effect=lambda url, **_: url),
+            ):
+                installer.prepare_from_feed_catalog(
+                    db, catalog, output, feed_output, source
+                )
+                first_outbounds = json.loads(feed_output.read_text(encoding="utf-8"))
+                self.assertEqual(
+                    {item["tag"] for item in first_outbounds},
+                    {
+                        "ads-egress-0123456789abcdef-1",
+                        "ads-egress-fedcba9876543210-1",
+                    },
+                )
+                stored_template = json.loads(output.read_text(encoding="utf-8"))
+                connection = sqlite3.connect(db)
+                connection.execute(
+                    "UPDATE settings SET value=? WHERE key='xrayTemplateConfig'",
+                    (json.dumps(stored_template),),
+                )
+                connection.commit()
+                connection.close()
+
+                installer.set_feed_enabled(catalog, "0123456789abcdef", False)
+                fetch.reset_mock()
+                installer.prepare_from_feed_catalog(
+                    db, catalog, output, feed_output, source
+                )
+                self.assertEqual(fetch.call_count, 1)
+                self.assertEqual(fetch.call_args.args[0], "https://second.example/feed")
+                second_outbounds = json.loads(feed_output.read_text(encoding="utf-8"))
+                self.assertEqual(
+                    [item["tag"] for item in second_outbounds],
+                    ["ads-egress-fedcba9876543210-1"],
+                )
+                candidate = json.loads(output.read_text(encoding="utf-8"))
+                feed_egress = [
+                    item for item in candidate["outbounds"]
+                    if item.get("tag", "").startswith("ads-egress-")
+                ]
+                self.assertEqual(
+                    [item["tag"] for item in feed_egress],
+                    ["ads-egress-fedcba9876543210-1"],
+                )
+                installer.set_feed_enabled(catalog, "fedcba9876543210", False)
+                installer.set_feed_enabled(catalog, "0123456789abcdef", True)
+                fetch.reset_mock()
+                installer.prepare_from_feed_catalog(
+                    db, catalog, output, feed_output, source
+                )
+                self.assertEqual(fetch.call_count, 1)
+                self.assertEqual(fetch.call_args.args[0], "https://enabled.example/feed")
+                reenabled = json.loads(feed_output.read_text(encoding="utf-8"))
+                self.assertEqual(
+                    [item["tag"] for item in reenabled],
+                    ["ads-egress-0123456789abcdef-1"],
+                )
+
     def test_feed_requests_bypass_caches_and_each_refresh_reads_current_content(self):
         class FakeResponse:
             status = 200
@@ -2325,7 +2444,7 @@ class StorageAndDatabaseTests(unittest.TestCase):
         self.assertIn("systemctl enable --now", timer_helper)
         self.assertIn('systemctl stop "${TIMER_UNIT}"', timer_helper)
         self.assertIn(
-            "systemd fetches and validates every configured feed from the protected catalog",
+            "systemd fetches and validates each enabled feed from the protected catalog",
             timer_helper,
         )
         self.assertIn(

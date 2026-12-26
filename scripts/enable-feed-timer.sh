@@ -99,6 +99,6 @@ if [[ -z "${next_trigger}" ]]; then
     exit 1
 fi
 printf 'Feed timer is active (every five minutes); next trigger: %s\n' "${next_trigger}"
-printf 'systemd fetches and validates every configured feed from the protected catalog.\n'
+printf 'systemd fetches and validates each enabled feed from the protected catalog.\n'
 printf 'A valid changed feed replaces the managed ads outbounds shown in Sanaei /panel/outbound. An unchanged feed alone does not trigger a config update or restart; separate Xray-template changes may still apply.\n'
 printf 'Disable with: systemctl disable --now fragment-ads-feed-update.timer\n'
