@@ -1493,7 +1493,10 @@ class StorageAndDatabaseTests(unittest.TestCase):
             "https://codeload.github.com/tayebeh4637025-lab/Orhan-Ads/",
             bootstrap,
         )
-        self.assertIn('SOURCE_REF="main"', bootstrap)
+        self.assertIn(
+            'SOURCE_REF="35b87d126aab049612362348ca96b932ab4de71e"',
+            bootstrap,
+        )
         self.assertIn("apt-get install -y --no-install-recommends", bootstrap)
         self.assertIn(
             "bootstrap_packages=(ca-certificates curl python3)",
