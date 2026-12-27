@@ -307,6 +307,7 @@ class AdminBackendTests(unittest.TestCase):
                 "id": "0123456789abcdef",
                 "status": "configured",
                 "enabled": True,
+                "source_type": "feed",
                 "domain": "feed.example",
                 "last_updated_at": "2026-12-21T13:45:00+00:00",
             },
@@ -314,11 +315,62 @@ class AdminBackendTests(unittest.TestCase):
                 "id": "fedcba9876543210",
                 "status": "configured",
                 "enabled": False,
+                "source_type": "feed",
                 "domain": "other.example",
                 "last_updated_at": "never",
             },
         ])
         self.assertNotIn("secret", json.dumps(result))
+
+    def test_proxy_crud_redacts_credentials_from_api_and_event_history(self):
+        username = "private-user"
+        password = "private-password"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            catalog = root / "feeds.json"
+            events = root / "events.json"
+            with (
+                mock.patch.object(admin_backend, "FEEDS_FILE", catalog),
+                mock.patch.object(admin_backend, "EVENTS_FILE", events),
+            ):
+                added = admin_backend.dispatch({
+                    "action": "add_proxy",
+                    "type": "socks",
+                    "address": "proxy.example.net",
+                    "port": 1080,
+                    "username": username,
+                    "password": password,
+                })
+                proxy_id = added["feed"]["id"]
+                saved_proxy = xray_ads.read_feed_catalog(catalog)[0]
+                fingerprint = admin_backend._feed_fingerprint(saved_proxy)
+                xray_ads.set_feed_enabled(catalog, proxy_id, False)
+                self.assertEqual(
+                    admin_backend._feed_fingerprint(xray_ads.read_feed_catalog(catalog)[0]),
+                    fingerprint,
+                )
+                xray_ads.set_feed_enabled(catalog, proxy_id, True)
+                listing = admin_backend.dispatch({"action": "list_feeds"})
+                replaced = admin_backend.dispatch({
+                    "action": "replace_proxy",
+                    "feed_id": proxy_id,
+                    "type": "http",
+                    "address": "updated.example.net",
+                    "port": 8080,
+                    "username": "new-user",
+                    "password": "new-password",
+                })
+            output = json.dumps([added, listing, replaced])
+            self.assertNotIn(username, output)
+            self.assertNotIn(password, output)
+            self.assertNotIn("new-user", output)
+            self.assertNotIn("new-password", output)
+            self.assertEqual(listing["feeds"][0]["source_type"], "socks")
+            self.assertEqual(listing["feeds"][0]["domain"], "proxy.example.net")
+            self.assertEqual(listing["feeds"][0]["port"], 1080)
+            event_text = events.read_text(encoding="utf-8")
+            self.assertNotIn(username, event_text)
+            self.assertNotIn(password, event_text)
 
     def test_successful_sync_does_not_refresh_disabled_feed_history(self):
         with tempfile.TemporaryDirectory() as temp_dir:

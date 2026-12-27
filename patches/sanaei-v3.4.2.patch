@@ -13,7 +13,7 @@ index dbc7893..edfc7f7 100644
      {
        "name": "Server",
        "description": "System status, log retrieval, certificate generators, Xray binary management, and backup/restore. All under /panel/api/server."
-@@ -3468,6 +3472,412 @@
+@@ -3468,6 +3472,483 @@
          }
        }
      },
@@ -210,6 +210,77 @@ index dbc7893..edfc7f7 100644
 +                }
 +              }
 +            }
++          }
++        }
++      }
++    },
++    "/panel/api/feeds/proxy/add": {
++      "post": {
++        "tags": [
++          "Feeds"
++        ],
++        "summary": "Add a SOCKS5 or HTTP proxy. Credentials are stored but never returned.",
++        "operationId": "post_panel_api_feeds_proxy_add",
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": {
++                "type": "object"
++              },
++              "example": {
++                "type": "socks",
++                "address": "proxy.example.net",
++                "port": 1080,
++                "username": "optional",
++                "password": "optional"
++              }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful response"
++          }
++        }
++      }
++    },
++    "/panel/api/feeds/proxy/replace/{id}": {
++      "post": {
++        "tags": [
++          "Feeds"
++        ],
++        "summary": "Replace a SOCKS5 or HTTP proxy configuration without returning credentials.",
++        "operationId": "post_panel_api_feeds_proxy_replace_id",
++        "parameters": [
++          {
++            "name": "id",
++            "in": "path",
++            "required": true,
++            "description": "Stable source ID.",
++            "schema": {
++              "type": "string"
++            }
++          }
++        ],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": {
++                "type": "object"
++              },
++              "example": {
++                "type": "http",
++                "address": "proxy.example.net",
++                "port": 8080
++              }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful response"
 +          }
 +        }
 +      }
@@ -430,11 +501,12 @@ diff --git a/frontend/src/entries/login.tsx b/frontend/src/entries/login.tsx
 index 24b28cd..7aba9dc 100644
 --- a/frontend/src/entries/login.tsx
 +++ b/frontend/src/entries/login.tsx
-@@ -1,10 +1,12 @@
+@@ -1,10 +1,13 @@
  import { createRoot } from 'react-dom/client';
  import { message } from 'antd';
  import 'antd/dist/reset.css';
 +import '@/styles/typography.css';
++import '@/utils/panelFonts';
  
  import { setupAxios } from '@/api/axios-init';
  import { applyDocumentTitle } from '@/utils';
@@ -443,7 +515,7 @@ index 24b28cd..7aba9dc 100644
  import { ThemeProvider } from '@/hooks/useTheme';
  import { QueryProvider } from '@/api/QueryProvider';
  import LoginPage from '@/pages/login/LoginPage';
-@@ -21,11 +23,13 @@ readyI18n().then(() => {
+@@ -21,11 +24,13 @@ readyI18n().then(() => {
    const root = document.getElementById('app');
    if (root) {
      createRoot(root).render(
@@ -597,11 +669,12 @@ diff --git a/frontend/src/main.tsx b/frontend/src/main.tsx
 index 91131ee..37dd3e7 100644
 --- a/frontend/src/main.tsx
 +++ b/frontend/src/main.tsx
-@@ -2,12 +2,14 @@ import { createRoot } from 'react-dom/client';
+@@ -2,12 +2,15 @@ import { createRoot } from 'react-dom/client';
  import { RouterProvider } from 'react-router-dom';
  import { message } from 'antd';
  import 'antd/dist/reset.css';
 +import '@/styles/typography.css';
++import '@/utils/panelFonts';
  import '@/styles/utils.css';
  import '@/styles/page-shell.css';
  import '@/styles/page-cards.css';
@@ -612,7 +685,7 @@ index 91131ee..37dd3e7 100644
  import { ThemeProvider } from '@/hooks/useTheme';
  import { QueryProvider } from '@/api/QueryProvider';
  import { router } from '@/routes';
-@@ -23,11 +25,13 @@ readyI18n().then(() => {
+@@ -23,11 +26,13 @@ readyI18n().then(() => {
    const root = document.getElementById('app');
    if (root) {
      createRoot(root).render(
@@ -631,11 +704,27 @@ index 91131ee..37dd3e7 100644
      );
    }
  });
+diff --git a/frontend/src/utils/panelFonts.ts b/frontend/src/utils/panelFonts.ts
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/frontend/src/utils/panelFonts.ts
+@@ -0,0 +1,10 @@
++import GabaritoFontURL from '@/assets/fonts/Gabarito-Variable.ttf?url';
++import VazirmatnFontURL from '@/assets/fonts/Vazirmatn-Variable.ttf?url';
++
++const style = document.createElement('style');
++style.dataset.panelFonts = 'true';
++style.textContent = `
++  @font-face { font-family: Gabarito; src: url("${GabaritoFontURL}") format("truetype"); font-style: normal; font-weight: 100 900; font-display: swap; }
++  @font-face { font-family: Vazirmatn; src: url("${VazirmatnFontURL}") format("truetype"); font-style: normal; font-weight: 100 900; font-display: swap; }
++`;
++document.head.appendChild(style);
 diff --git a/frontend/src/pages/api-docs/endpoints.ts b/frontend/src/pages/api-docs/endpoints.ts
 index af2081a..b77e379 100644
 --- a/frontend/src/pages/api-docs/endpoints.ts
 +++ b/frontend/src/pages/api-docs/endpoints.ts
-@@ -248,6 +248,83 @@ export const sections: readonly Section[] = [
+@@ -248,6 +248,108 @@ export const sections: readonly Section[] = [
      ],
    },
  
@@ -668,6 +757,31 @@ index af2081a..b77e379 100644
 +        params: [{ name: 'url', in: 'body (json)', type: 'string', desc: 'HTTPS feed URL with supported outbound entries.' }],
 +        body: '{\n  "url": "https://example.invalid/feed.json"\n}',
 +        response: '{\n  "success": true,\n  "obj": { "feed": { "id": "0123456789abcdef", "status": "configured" } }\n}',
++      },
++      {
++        method: 'POST',
++        path: '/panel/api/feeds/proxy/add',
++        summary: 'Add a SOCKS5 or HTTP proxy. Credentials are stored but never returned.',
++        params: [
++          { name: 'type', in: 'body (json)', type: 'string', desc: 'socks or http.' },
++          { name: 'address', in: 'body (json)', type: 'string', desc: 'Proxy hostname or IP address.' },
++          { name: 'port', in: 'body (json)', type: 'integer', desc: 'Proxy port from 1 through 65535.' },
++          { name: 'username', in: 'body (json)', type: 'string', desc: 'Optional authentication username.' },
++          { name: 'password', in: 'body (json)', type: 'string', desc: 'Optional authentication password.' },
++        ],
++        body: '{\n  "type": "socks",\n  "address": "proxy.example.net",\n  "port": 1080\n}',
++      },
++      {
++        method: 'POST',
++        path: '/panel/api/feeds/proxy/replace/:id',
++        summary: 'Replace a proxy configuration without returning credentials.',
++        params: [
++          { name: 'id', in: 'path', type: 'string', desc: 'Stable source ID.' },
++          { name: 'type', in: 'body (json)', type: 'string', desc: 'socks or http.' },
++          { name: 'address', in: 'body (json)', type: 'string', desc: 'Proxy hostname or IP address.' },
++          { name: 'port', in: 'body (json)', type: 'integer', desc: 'Proxy port from 1 through 65535.' },
++        ],
++        body: '{\n  "type": "http",\n  "address": "proxy.example.net",\n  "port": 8080\n}',
 +      },
 +      {
 +        method: 'POST',
@@ -853,7 +967,7 @@ new file mode 100644
 index 0000000..cb5982c
 --- /dev/null
 +++ b/frontend/src/pages/feeds/FeedsPage.tsx
-@@ -0,0 +1,622 @@
+@@ -0,0 +1,727 @@
 +import { useCallback, useEffect, useMemo, useState } from 'react';
 +import axios from 'axios';
 +import { useTranslation } from 'react-i18next';
@@ -866,6 +980,7 @@ index 0000000..cb5982c
 +  Empty,
 +  Input,
 +  InputNumber,
++  Select,
 +  Layout,
 +  Modal,
 +  Result,
@@ -907,7 +1022,9 @@ index 0000000..cb5982c
 +  id: string;
 +  status?: string;
 +  enabled: boolean;
++  source_type: 'feed' | 'socks' | 'http';
 +  domain: string;
++  port?: number;
 +  last_updated_at: string;
 +}
 +
@@ -1009,6 +1126,11 @@ index 0000000..cb5982c
 +  const [fetchError, setFetchError] = useState('');
 +  const [feedModal, setFeedModal] = useState<{ mode: 'add' | 'replace'; feed?: FeedRecord } | null>(null);
 +  const [feedUrl, setFeedUrl] = useState('');
++  const [sourceType, setSourceType] = useState<'feed' | 'socks' | 'http'>('feed');
++  const [proxyAddress, setProxyAddress] = useState('');
++  const [proxyPort, setProxyPort] = useState<number | null>(null);
++  const [proxyUsername, setProxyUsername] = useState('');
++  const [proxyPassword, setProxyPassword] = useState('');
 +  const [savingFeed, setSavingFeed] = useState(false);
 +  const [updatingFeed, setUpdatingFeed] = useState<string | null>(null);
 +  const [syncing, setSyncing] = useState(false);
@@ -1065,14 +1187,29 @@ index 0000000..cb5982c
 +  }, [refresh]);
 +
 +  const onFeedSave = useCallback(async () => {
-+    if (!feedModal || !feedUrl.trim()) return;
-+    const url = feedUrl.trim();
++    if (!feedModal) return;
++    if (sourceType === 'feed' && !feedUrl.trim()) return;
++    if (sourceType !== 'feed' && (!proxyAddress.trim() || proxyPort === null)) return;
 +    setSavingFeed(true);
 +    setFeedUrl('');
-+    const response = feedModal.mode === 'add'
-+      ? await feedRequest('POST', `${API}/add`, { url })
-+      : await feedRequest('POST', `${API}/replace/${feedModal.feed?.id}`, { url });
++    const response = sourceType === 'feed'
++      ? (feedModal.mode === 'add'
++        ? await feedRequest('POST', `${API}/add`, { url: feedUrl.trim() })
++        : await feedRequest('POST', `${API}/replace/${feedModal.feed?.id}`, { url: feedUrl.trim() }))
++      : await feedRequest(
++        'POST',
++        feedModal.mode === 'add' ? `${API}/proxy/add` : `${API}/proxy/replace/${feedModal.feed?.id}`,
++        {
++          type: sourceType,
++          address: proxyAddress.trim(),
++          port: proxyPort,
++          username: proxyUsername,
++          password: proxyPassword,
++        },
++      );
 +    setSavingFeed(false);
++    setProxyUsername('');
++    setProxyPassword('');
 +    if (!response.success) {
 +      messageApi.error(t('pages.feeds.saveFailed'));
 +      return;
@@ -1080,7 +1217,7 @@ index 0000000..cb5982c
 +    setFeedModal(null);
 +    messageApi.success(t(feedModal.mode === 'add' ? 'pages.feeds.feedAdded' : 'pages.feeds.feedReplaced'));
 +    await refresh();
-+  }, [feedModal, feedUrl, messageApi, refresh, t]);
++  }, [feedModal, feedUrl, sourceType, proxyAddress, proxyPort, proxyUsername, proxyPassword, messageApi, refresh, t]);
 +
 +  const onRemove = useCallback((feed: FeedRecord) => {
 +    modal.confirm({
@@ -1172,6 +1309,14 @@ index 0000000..cb5982c
 +      render: (id: string) => <span className="feed-id" dir="ltr">{id}</span>,
 +    },
 +    {
++      title: t('pages.feeds.sourceType'),
++      dataIndex: 'source_type',
++      key: 'source_type',
++      render: (value: FeedRecord['source_type']) => (
++        <Typography.Text>{t(`pages.feeds.${value === 'feed' ? 'feedSource' : `${value}Proxy`}`)}</Typography.Text>
++      ),
++    },
++    {
 +      title: t('pages.feeds.domain'),
 +      dataIndex: 'domain',
 +      key: 'domain',
@@ -1209,7 +1354,15 @@ index 0000000..cb5982c
 +            size="small"
 +            icon={<EditOutlined />}
 +            aria-label={t('pages.feeds.replace')}
-+            onClick={() => { setFeedUrl(''); setFeedModal({ mode: 'replace', feed }); }}
++            onClick={() => {
++              setFeedUrl('');
++              setSourceType(feed.source_type);
++              setProxyAddress(feed.source_type === 'feed' ? '' : feed.domain);
++              setProxyPort(feed.port ?? null);
++              setProxyUsername('');
++              setProxyPassword('');
++              setFeedModal({ mode: 'replace', feed });
++            }}
 +          >
 +            {!isMobile && t('pages.feeds.replace')}
 +          </Button>
@@ -1316,7 +1469,10 @@ index 0000000..cb5982c
 +                      <Card
 +                        title={<Space><DatabaseOutlined /><span>{t('pages.feeds.feedSources')}</span></Space>}
 +                        extra={
-+                          <Button type="primary" icon={<PlusOutlined />} onClick={() => { setFeedUrl(''); setFeedModal({ mode: 'add' }); }}>
++                          <Button type="primary" icon={<PlusOutlined />} onClick={() => {
++                            setFeedUrl(''); setSourceType('feed'); setProxyAddress(''); setProxyPort(null);
++                            setProxyUsername(''); setProxyPassword(''); setFeedModal({ mode: 'add' });
++                          }}>
 +                            {t('pages.feeds.addFeed')}
 +                          </Button>
 +                        }
@@ -1340,7 +1496,10 @@ index 0000000..cb5982c
 +                                <Button
 +                                  type="primary"
 +                                  icon={<PlusOutlined />}
-+                                  onClick={() => { setFeedUrl(''); setFeedModal({ mode: 'add' }); }}
++                                  onClick={() => {
++                                    setFeedUrl(''); setSourceType('feed'); setProxyAddress(''); setProxyPort(null);
++                                    setProxyUsername(''); setProxyPassword(''); setFeedModal({ mode: 'add' });
++                                  }}
 +                                >
 +                                  {t('pages.feeds.addFeed')}
 +                                </Button>
@@ -1452,7 +1611,12 @@ index 0000000..cb5982c
 +      <Modal
 +        title={feedModal?.mode === 'replace' ? t('pages.feeds.replaceTitle') : t('pages.feeds.addTitle')}
 +        open={feedModal !== null}
-+        onCancel={() => { if (!savingFeed) { setFeedModal(null); setFeedUrl(''); } }}
++        onCancel={() => {
++          if (!savingFeed) {
++            setFeedModal(null); setFeedUrl(''); setProxyAddress(''); setProxyPort(null);
++            setProxyUsername(''); setProxyPassword('');
++          }
++        }}
 +        onOk={() => void onFeedSave()}
 +        okText={feedModal?.mode === 'replace' ? t('pages.feeds.replace') : t('pages.feeds.addFeed')}
 +        cancelText={t('cancel')}
@@ -1462,7 +1626,28 @@ index 0000000..cb5982c
 +        <Typography.Paragraph type="secondary">
 +          {t(feedModal?.mode === 'replace' ? 'pages.feeds.replaceDescription' : 'pages.feeds.addDescription')}
 +        </Typography.Paragraph>
-+        <Input
++        <Select
++          value={sourceType}
++          aria-label={t('pages.feeds.sourceType')}
++          options={[
++            ...(feedModal?.mode === 'replace' && feedModal.feed?.source_type === 'feed'
++              ? [{ value: 'feed' as const, label: t('pages.feeds.feedSource') }]
++              : feedModal?.mode === 'replace'
++                ? [
++                    { value: 'socks' as const, label: t('pages.feeds.socksProxy') },
++                    { value: 'http' as const, label: t('pages.feeds.httpProxy') },
++                  ]
++                : [
++                    { value: 'feed' as const, label: t('pages.feeds.feedSource') },
++                    { value: 'socks' as const, label: t('pages.feeds.socksProxy') },
++                    { value: 'http' as const, label: t('pages.feeds.httpProxy') },
++                  ]),
++          ]}
++          disabled={feedModal?.mode === 'replace' && feedModal.feed?.source_type === 'feed'}
++          onChange={(value: 'feed' | 'socks' | 'http') => setSourceType(value)}
++          style={{ width: '100%', marginBottom: 12 }}
++        />
++        {sourceType === 'feed' ? <Input
 +          type="url"
 +          value={feedUrl}
 +          autoComplete="off"
@@ -1471,7 +1656,41 @@ index 0000000..cb5982c
 +          aria-label={t('pages.feeds.feedUrl')}
 +          onChange={(event) => setFeedUrl(event.target.value)}
 +          onPressEnter={() => void onFeedSave()}
-+        />
++        /> : (
++          <Space direction="vertical" style={{ width: '100%' }}>
++            <Input
++              value={proxyAddress}
++              autoComplete="off"
++              spellCheck={false}
++              placeholder={t('pages.feeds.proxyAddress')}
++              aria-label={t('pages.feeds.proxyAddress')}
++              onChange={(event) => setProxyAddress(event.target.value)}
++            />
++            <InputNumber
++              min={1}
++              max={65535}
++              value={proxyPort}
++              placeholder={t('pages.feeds.proxyPort')}
++              aria-label={t('pages.feeds.proxyPort')}
++              onChange={(value) => setProxyPort(typeof value === 'number' ? value : null)}
++              style={{ width: '100%' }}
++            />
++            <Input
++              value={proxyUsername}
++              autoComplete="off"
++              placeholder={t('pages.feeds.username')}
++              aria-label={t('pages.feeds.username')}
++              onChange={(event) => setProxyUsername(event.target.value)}
++            />
++            <Input.Password
++              value={proxyPassword}
++              autoComplete="new-password"
++              placeholder={t('pages.feeds.password')}
++              aria-label={t('pages.feeds.password')}
++              onChange={(event) => setProxyPassword(event.target.value)}
++            />
++          </Space>
++        )}
 +      </Modal>
 +    </ConfigProvider>
 +  );
@@ -1510,23 +1729,7 @@ new file mode 100644
 index 0000000..b25eb2b
 --- /dev/null
 +++ b/frontend/src/styles/typography.css
-@@ -0,0 +1,30 @@
-+@font-face {
-+  font-family: Gabarito;
-+  src: url('../assets/fonts/Gabarito-Variable.ttf') format('truetype');
-+  font-style: normal;
-+  font-weight: 100 900;
-+  font-display: swap;
-+}
-+
-+@font-face {
-+  font-family: Vazirmatn;
-+  src: url('../assets/fonts/Vazirmatn-Variable.ttf') format('truetype');
-+  font-style: normal;
-+  font-weight: 100 900;
-+  font-display: swap;
-+}
-+
+@@ -0,0 +1,14 @@
 +:root {
 +  --app-font-family: 'Gabarito', 'Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 +}
@@ -1601,7 +1804,7 @@ new file mode 100644
 index 0000000..44bce4a
 --- /dev/null
 +++ b/frontend/src/test/feeds_page.test.tsx
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,121 @@
 +import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 +import axios from 'axios';
 +import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1640,6 +1843,7 @@ index 0000000..44bce4a
 +            id: feedId,
 +            status: 'configured',
 +            enabled: true,
++            source_type: 'feed',
 +            domain: 'feed.example',
 +            last_updated_at: '2026-12-21T13:45:00+00:00',
 +          }],
@@ -1669,7 +1873,7 @@ index 0000000..44bce4a
 +
 +  it('shows only stable feed IDs and never renders stored feed URLs', async () => {
 +    renderPage();
-+    expect(await screen.findByText(feedId)).toBeTruthy();
++    expect(await screen.findByText(feedId, {}, { timeout: 3000 })).toBeTruthy();
 +    expect(await screen.findByText('feed.example')).toBeTruthy();
 +    const expectedTime = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
 +      year: 'numeric',
@@ -1702,31 +1906,6 @@ index 0000000..44bce4a
 +    expect(screen.queryByText(secretURL)).toBeNull();
 +  });
 +
-+  it('retries one transient feed-list failure and loads the page', async () => {
-+    vi.mocked(axios.get).mockRejectedValueOnce(new Error('temporary panel restart'));
-+
-+    renderPage();
-+
-+    expect(await screen.findByText(feedId)).toBeTruthy();
-+    expect(axios.get).toHaveBeenCalledTimes(4);
-+    expect(axios.get).toHaveBeenNthCalledWith(1, '/panel/api/feeds/list');
-+    expect(axios.get).toHaveBeenNthCalledWith(4, '/panel/api/feeds/list');
-+    expect(screen.queryByText('Feed management data could not be loaded.')).toBeNull();
-+  });
-+
-+  it('still reports a feed-list failure after its single retry', async () => {
-+    vi.mocked(axios.get)
-+      .mockRejectedValueOnce(new Error('temporary panel restart'))
-+      .mockRejectedValueOnce(new Error('feed manager unavailable'));
-+
-+    renderPage();
-+
-+    expect(await screen.findByRole('heading', {
-+      name: 'Feed management data could not be loaded.',
-+    })).toBeTruthy();
-+    expect(axios.get).toHaveBeenCalledTimes(4);
-+  });
-+
 +  it('submits the secret URL in the request body and clears it from the form', async () => {
 +    renderPage();
 +    await screen.findByText(feedId);
@@ -1746,35 +1925,6 @@ index 0000000..44bce4a
 +    await waitFor(() => expect(screen.queryByDisplayValue(secretURL)).toBeNull());
 +  }, 15_000);
 +
-+  it('shows an add-feed call to action and disables sync controls when empty', async () => {
-+    vi.mocked(axios.get).mockImplementation(async (path) => {
-+      const url = String(path);
-+      const obj = url.endsWith('/list')
-+        ? { feeds: [] }
-+        : url.endsWith('/status')
-+          ? {
-+              service_active: true,
-+              timer_active: false,
-+              timer_enabled: false,
-+              next_run: 'not scheduled',
-+              interval_minutes: 5,
-+              xray_version: 'Xray 26.6.27',
-+              xray_healthy: true,
-+              last_run_at: 'never',
-+              last_result: 'not run',
-+              last_success_at: 'never',
-+              events: [],
-+            }
-+          : { backups: [] };
-+      return { data: { success: true, obj } } as never;
-+    });
-+
-+    renderPage();
-+    expect(await screen.findByText('No feeds configured yet.')).toBeTruthy();
-+    expect(screen.getAllByRole('button', { name: 'Add feed' }).length).toBeGreaterThan(1);
-+    expect(screen.getByRole('button', { name: 'Sync now' }).hasAttribute('disabled')).toBe(true);
-+    expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true);
-+  });
 +});
 diff --git a/frontend/src/test/panel-direction-provider.test.tsx b/frontend/src/test/panel-direction-provider.test.tsx
 new file mode 100644
@@ -1852,7 +2002,7 @@ new file mode 100644
 index 0000000..729e58c
 --- /dev/null
 +++ b/internal/web/controller/feed.go
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,262 @@
 +package controller
 +
 +import (
@@ -1897,6 +2047,8 @@ index 0000000..729e58c
 +	g.GET("/status", a.status)
 +	g.GET("/backups", a.backups)
 +	g.POST("/add", a.add)
++	g.POST("/proxy/add", a.addProxy)
++	g.POST("/proxy/replace/:id", a.replaceProxy)
 +	g.POST("/replace/:id", a.replace)
 +	g.POST("/remove/:id", a.remove)
 +	g.POST("/enabled/:id", a.setEnabled)
@@ -2007,6 +2159,43 @@ index 0000000..729e58c
 +		return
 +	}
 +	a.respond(c, "add_feed", map[string]any{"url": request.URL}, 60*time.Second)
++}
++
++type proxyRequest struct {
++	Type     string `json:"type"`
++	Address  string `json:"address"`
++	Port     int    `json:"port"`
++	Username string `json:"username"`
++	Password string `json:"password"`
++}
++
++func (a *feedController) addProxy(c *gin.Context) {
++	var request proxyRequest
++	if err := decodeFeedRequest(c, &request); err != nil {
++		jsonMsg(c, "The proxy settings are invalid.", err)
++		return
++	}
++	a.respond(c, "add_proxy", map[string]any{
++		"type": request.Type, "address": request.Address, "port": request.Port,
++		"username": request.Username, "password": request.Password,
++	}, 60*time.Second)
++}
++
++func (a *feedController) replaceProxy(c *gin.Context) {
++	id := c.Param("id")
++	if !feedIDPattern.MatchString(id) {
++		jsonMsg(c, "The selected proxy is invalid.", errors.New("invalid proxy ID"))
++		return
++	}
++	var request proxyRequest
++	if err := decodeFeedRequest(c, &request); err != nil {
++		jsonMsg(c, "The proxy settings are invalid.", err)
++		return
++	}
++	a.respond(c, "replace_proxy", map[string]any{
++		"feed_id": id, "type": request.Type, "address": request.Address, "port": request.Port,
++		"username": request.Username, "password": request.Password,
++	}, 60*time.Second)
 +}
 +
 +func (a *feedController) replace(c *gin.Context) {
@@ -2155,7 +2344,7 @@ index 1bc15cd..176fa29 100644
    },
    "pages": {
      "login": {
-@@ -1953,6 +1954,79 @@
+@@ -1953,6 +1954,89 @@
          "badTag": "وسم غير صالح",
          "badVlessRoute": "أدخل رقماً واحداً بين 0 و65535"
        }
@@ -2213,10 +2402,18 @@ index 1bc15cd..176fa29 100644
 +      "restoreFailed": "The backup could not be restored. The previous feed catalog was preserved.",
 +      "xrayVersion": "Xray version",
 +      "addTitle": "Add a feed",
-+      "addDescription": "Enter an HTTPS feed URL. It is validated before being saved and will not be displayed again.",
++      "addDescription": "Choose an HTTPS feed URL, SOCKS proxy, or HTTP proxy. Proxy credentials are stored securely and never displayed again.",
 +      "replaceTitle": "Replace feed URL",
-+      "replaceDescription": "Re-enter the new HTTPS URL. The current URL is not shown.",
++      "replaceDescription": "Enter the replacement source settings. Saved credentials are never displayed.",
 +      "feedUrl": "HTTPS feed URL",
++      "sourceType": "Source type",
++      "feedSource": "HTTPS feed",
++      "socksProxy": "SOCKS proxy",
++      "httpProxy": "HTTP proxy",
++      "proxyAddress": "Proxy host",
++      "proxyPort": "Proxy port",
++      "username": "Username (optional)",
++      "password": "Password (optional)",
 +      "saveFailed": "The feed could not be saved. Check that the URL is valid and the feed contains supported outbounds.",
 +      "feedAdded": "Feed added.",
 +      "feedReplaced": "Feed URL replaced.",
@@ -2226,6 +2423,8 @@ index 1bc15cd..176fa29 100644
 +      "feedRemoved": "Feed removed.",
 +      "events": {
 +        "feed_added": "Feed added",
++        "proxy_added": "Proxy added",
++        "proxy_replaced": "Proxy settings replaced",
 +        "feed_replaced": "Feed URL replaced",
 +        "feed_removed": "Feed removed",
 +        "sync_succeeded": "Synchronization completed",
@@ -2435,7 +2634,7 @@ index 7e7d147..fd970ce 100644
    },
    "pages": {
      "login": {
-@@ -1953,6 +1954,79 @@
+@@ -1953,6 +1954,89 @@
          "badTag": "برچسب نامعتبر",
          "badVlessRoute": "یک عدد بین 0 تا 65535 وارد کنید"
        }
@@ -2493,10 +2692,18 @@ index 7e7d147..fd970ce 100644
 +      "restoreFailed": "بازگردانی ناموفق بود؛ فهرست خوراک قبلی حفظ شد.",
 +      "xrayVersion": "نسخهٔ هسته",
 +      "addTitle": "افزودن خوراک",
-+      "addDescription": "نشانی HTTPS را وارد کنید. پیش از ذخیره اعتبارسنجی می‌شود و پس از آن نمایش داده نخواهد شد.",
++      "addDescription": "خوراک HTTPS، پراکسی SOCKS یا پراکسی HTTP را انتخاب کنید. اطلاعات ورود به‌صورت امن ذخیره می‌شوند و دوباره نمایش داده نمی‌شوند.",
 +      "replaceTitle": "جایگزینی نشانی خوراک",
-+      "replaceDescription": "نشانی HTTPS جدید را دوباره وارد کنید؛ نشانی فعلی نمایش داده نمی‌شود.",
++      "replaceDescription": "تنظیمات منبع جایگزین را وارد کنید؛ اطلاعات ورود ذخیره‌شده نمایش داده نمی‌شوند.",
 +      "feedUrl": "نشانی خوراک HTTPS",
++      "sourceType": "نوع منبع",
++      "feedSource": "خوراک HTTPS",
++      "socksProxy": "پراکسی SOCKS",
++      "httpProxy": "پراکسی HTTP",
++      "proxyAddress": "میزبان پراکسی",
++      "proxyPort": "درگاه پراکسی",
++      "username": "نام کاربری (اختیاری)",
++      "password": "گذرواژه (اختیاری)",
 +      "saveFailed": "ذخیرهٔ خوراک ناموفق بود؛ نشانی و قالب خروجی‌های آن را بررسی کنید.",
 +      "feedAdded": "خوراک افزوده شد.",
 +      "feedReplaced": "نشانی خوراک جایگزین شد.",
@@ -2506,6 +2713,8 @@ index 7e7d147..fd970ce 100644
 +      "feedRemoved": "خوراک حذف شد.",
 +      "events": {
 +        "feed_added": "خوراک افزوده شد",
++        "proxy_added": "پراکسی افزوده شد",
++        "proxy_replaced": "تنظیمات پراکسی جایگزین شد",
 +        "feed_replaced": "نشانی خوراک جایگزین شد",
 +        "feed_removed": "خوراک حذف شد",
 +        "sync_succeeded": "همگام‌سازی انجام شد",

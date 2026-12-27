@@ -138,9 +138,7 @@ def record_sync_status(
         for feed in feeds:
             if feed["enabled"]:
                 feed_last_success[feed["id"]] = now
-                feed_url_hashes[feed["id"]] = hashlib.sha256(
-                    feed["url"].encode("utf-8")
-                ).hexdigest()
+                feed_url_hashes[feed["id"]] = _feed_fingerprint(feed)
     result["feed_last_success_at"] = feed_last_success
     result["feed_url_sha256"] = feed_url_hashes
     _write_json(status_path, result)
@@ -356,8 +354,13 @@ def _feed_table_records() -> list[dict[str, Any]]:
     per_feed_hashes = sync_state.get("feed_url_sha256")
     records = []
     for feed in feeds:
-        domain = urllib.parse.urlsplit(feed["url"]).hostname or ""
-        current_hash = hashlib.sha256(feed["url"].encode("utf-8")).hexdigest()
+        source_type = feed.get("type", "feed")
+        domain = (
+            urllib.parse.urlsplit(feed["url"]).hostname or ""
+            if source_type == "feed"
+            else feed["address"]
+        )
+        current_hash = _feed_fingerprint(feed)
         last_updated = "never"
         if (
             isinstance(per_feed, dict)
@@ -369,7 +372,9 @@ def _feed_table_records() -> list[dict[str, Any]]:
             "id": feed["id"],
             "status": "configured",
             "enabled": feed["enabled"],
+            "source_type": source_type,
             "domain": domain,
+            **({"port": feed["port"]} if source_type != "feed" else {}),
             "last_updated_at": (
                 _utc_timestamp(last_updated)
                 if isinstance(last_updated, str) and last_updated != "never"
@@ -377,6 +382,16 @@ def _feed_table_records() -> list[dict[str, Any]]:
             ),
         })
     return records
+
+
+def _feed_fingerprint(feed: dict[str, Any]) -> str:
+    identity = feed["url"] if "url" in feed else json.dumps(
+        {key: value for key, value in feed.items() if key != "enabled"},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
 
 def get_status(
@@ -681,6 +696,8 @@ def dispatch(request: Any) -> dict[str, Any]:
     allowed_fields = {
         "list_feeds": {"action"},
         "add_feed": {"action", "url"},
+        "add_proxy": {"action", "type", "address", "port", "username", "password"},
+        "replace_proxy": {"action", "feed_id", "type", "address", "port", "username", "password"},
         "replace_feed": {"action", "feed_id", "url"},
         "set_feed_enabled": {"action", "feed_id", "enabled"},
         "remove_feed": {"action", "feed_id"},
@@ -700,6 +717,29 @@ def dispatch(request: Any) -> dict[str, Any]:
     if action == "add_feed":
         result = xray_ads.add_feed_to_catalog(FEEDS_FILE, request.get("url"))
         append_event(EVENTS_FILE, {"time": _now(), "event": "feed_added", "feed_id": result["id"]})
+        return {"feed": result}
+    if action == "add_proxy":
+        result = xray_ads.add_proxy_to_catalog(
+            FEEDS_FILE,
+            request.get("type"),
+            request.get("address"),
+            request.get("port"),
+            request.get("username", ""),
+            request.get("password", ""),
+        )
+        append_event(EVENTS_FILE, {"time": _now(), "event": "proxy_added", "feed_id": result["id"]})
+        return {"feed": result}
+    if action == "replace_proxy":
+        result = xray_ads.replace_proxy_in_catalog(
+            FEEDS_FILE,
+            request.get("feed_id"),
+            request.get("type"),
+            request.get("address"),
+            request.get("port"),
+            request.get("username", ""),
+            request.get("password", ""),
+        )
+        append_event(EVENTS_FILE, {"time": _now(), "event": "proxy_replaced", "feed_id": result["id"]})
         return {"feed": result}
     if action == "replace_feed":
         result = xray_ads.replace_feed_in_catalog(

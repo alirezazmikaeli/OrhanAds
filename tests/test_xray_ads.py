@@ -793,6 +793,51 @@ class FeedCatalogTests(unittest.TestCase):
             self.assertNotIn("url", disabled)
             self.assertNotIn("url", enabled)
 
+    def test_manual_proxy_sources_are_validated_persisted_and_redacted(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "ads-feeds.json"
+            socks = installer.add_proxy_to_catalog(
+                path, "socks", "socks.example.net", 1080, "private-user", "private-pass"
+            )
+            http = installer.add_proxy_to_catalog(
+                path, "http", "http.example.net", 8080
+            )
+            installer.set_feed_enabled(path, socks["id"], False)
+            listed = installer.redacted_feed_list(installer.read_feed_catalog(path))
+            serialized = json.dumps(listed)
+            self.assertNotIn("private-user", serialized)
+            self.assertNotIn("private-pass", serialized)
+            self.assertEqual(listed[0]["source_type"], "socks")
+            self.assertEqual(listed[0]["domain"], "socks.example.net")
+            self.assertEqual(listed[0]["port"], 1080)
+            self.assertFalse(listed[0]["enabled"])
+            self.assertEqual(listed[1]["source_type"], "http")
+            self.assertTrue(listed[1]["enabled"])
+
+            installer.replace_proxy_in_catalog(
+                path, socks["id"], "http", "new.example.net", 3128, "new-user", "new-pass"
+            )
+            replaced = installer.read_feed_catalog(path)[0]
+            self.assertEqual(replaced["type"], "http")
+            self.assertFalse(replaced["enabled"])
+            self.assertEqual(replaced["address"], "new.example.net")
+            self.assertEqual(replaced["username"], "new-user")
+            self.assertEqual(replaced["password"], "new-pass")
+            installer.replace_proxy_in_catalog(
+                path, socks["id"], "http", "kept.example.net", 3129
+            )
+            retained_credentials = installer.read_feed_catalog(path)[0]
+            self.assertEqual(retained_credentials["username"], "new-user")
+            self.assertEqual(retained_credentials["password"], "new-pass")
+
+            for invalid in (
+                ("ftp", "proxy.example.net", 1080, "", ""),
+                ("socks", "proxy.example.net", True, "", ""),
+                ("http", "proxy.example.net", 8080, "user", ""),
+            ):
+                with self.subTest(invalid=invalid), self.assertRaises(installer.ConfigError):
+                    installer.add_proxy_to_catalog(path, *invalid)
+
     def test_catalog_rejects_non_boolean_enabled_flags(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "ads-feeds.json"
@@ -863,6 +908,68 @@ class FeedCatalogTests(unittest.TestCase):
 
 
 class FeedRefreshTests(unittest.TestCase):
+    def test_enabled_manual_socks_and_http_proxies_become_namespaced_outbounds(self):
+        source = (
+            Path(__file__).resolve().parents[1]
+            / "assets"
+            / "sanaei-v3.4.2-xray-template.json"
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            db = root / "x-ui.db"
+            catalog = root / "feeds.json"
+            output = root / "candidate.json"
+            feed_output = root / "feed.json"
+            create_panel_seed_database(db, template_fixture())
+            socks = installer.add_proxy_to_catalog(
+                catalog, "socks", "socks.example.net", 1080, "private-user", "private-pass"
+            )
+            installer.add_proxy_to_catalog(catalog, "http", "http.example.net", 8080)
+
+            with mock.patch.object(installer, "_read_url") as fetch:
+                installer.prepare_from_feed_catalog(db, catalog, output, feed_output, source)
+
+            fetch.assert_not_called()
+            outbounds = json.loads(feed_output.read_text(encoding="utf-8"))
+            self.assertEqual(
+                [outbound["tag"] for outbound in outbounds],
+                [
+                    f"ads-egress-{socks['id']}-1",
+                    f"ads-egress-{installer.read_feed_catalog(catalog)[1]['id']}-1",
+                ],
+            )
+            self.assertEqual([outbound["protocol"] for outbound in outbounds], ["socks", "http"])
+            self.assertEqual(
+                outbounds[0]["settings"]["servers"][0]["users"][0],
+                {"user": "private-user", "pass": "private-pass"},
+            )
+            active_template = json.loads(output.read_text(encoding="utf-8"))
+            connection = sqlite3.connect(db)
+            connection.execute(
+                "UPDATE settings SET value=? WHERE key='xrayTemplateConfig'",
+                (json.dumps(active_template),),
+            )
+            connection.commit()
+            connection.close()
+
+            installer.set_feed_enabled(catalog, socks["id"], False)
+            with mock.patch.object(installer, "_read_url") as fetch:
+                installer.prepare_from_feed_catalog(db, catalog, output, feed_output, source)
+            fetch.assert_not_called()
+            disabled_outbounds = json.loads(feed_output.read_text(encoding="utf-8"))
+            self.assertEqual([item["protocol"] for item in disabled_outbounds], ["http"])
+            disabled_template = json.loads(output.read_text(encoding="utf-8"))
+            self.assertFalse(any(
+                item.get("tag", "").startswith(f"ads-egress-{socks['id']}-")
+                for item in disabled_template["outbounds"]
+            ))
+            installer.set_feed_enabled(catalog, socks["id"], True)
+            with mock.patch.object(installer, "_read_url") as fetch:
+                installer.prepare_from_feed_catalog(db, catalog, output, feed_output, source)
+            fetch.assert_not_called()
+            reenabled = json.loads(feed_output.read_text(encoding="utf-8"))
+            self.assertEqual([item["protocol"] for item in reenabled], ["socks", "http"])
+
     def test_disabled_feed_is_not_fetched_and_its_old_outbounds_are_removed(self):
         source = (
             Path(__file__).resolve().parents[1]
@@ -1524,6 +1631,7 @@ class StorageAndDatabaseTests(unittest.TestCase):
         self.assertNotIn("nodesource", ensure_node.lower())
         self.assertIn('export PATH="/usr/local/bin:${PATH}"', ensure_node)
         self.assertIn('export PATH="/usr/local/bin:${PATH}"', ensure_npm)
+
         self.assertIn('export PATH="/usr/local/bin:${PATH}"', build_script)
         self.assertIn('scripts/ensure-npm.sh" --check', build_script)
         self.assertNotIn("run-with-build-memory.py", build_script)
@@ -1568,6 +1676,23 @@ class StorageAndDatabaseTests(unittest.TestCase):
         patcher = build_script.index("scripts/patch-panel-api-build.py")
         npm_ci = build_script.index("npm ci --no-audit --no-fund")
         self.assertLess(patcher, npm_ci)
+
+    def test_panel_patch_builds_fonts_through_runtime_urls_and_offers_proxy_sources(self):
+        root = Path(__file__).resolve().parents[1]
+        patch = (root / "patches" / "sanaei-v3.4.2.patch").read_text(encoding="utf-8")
+        build_script = (root / "scripts" / "build-panel.sh").read_text(encoding="utf-8")
+
+        for font in ("Gabarito-Variable.ttf", "Vazirmatn-Variable.ttf"):
+            self.assertIn(f"@/assets/fonts/{font}?url", patch)
+            self.assertIn(f"assets/fonts/{font}", build_script)
+        self.assertIn("document.head.appendChild(style)", patch)
+        self.assertIn("sourceType", patch)
+        self.assertIn("{ value: 'feed'", patch)
+        self.assertIn("{ value: 'socks'", patch)
+        self.assertIn("{ value: 'http'", patch)
+        self.assertIn("`${API}/proxy/add`", patch)
+        self.assertIn("`${API}/proxy/replace/", patch)
+        self.assertIn("set_feed_enabled", patch)
 
     def test_removal_script_requires_confirmation_and_verified_backup_before_deletion(self):
         root = Path(__file__).resolve().parents[1]

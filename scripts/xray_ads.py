@@ -1133,7 +1133,12 @@ def _build_socks_or_http(record: dict[str, Any], index: int) -> dict[str, Any]:
     protocol = record["protocol"]
     settings = record.get("settings")
     servers = settings.get("servers") if isinstance(settings, dict) else None
-    if not isinstance(servers, list) or len(servers) != 1 or set(settings) != {"servers"}:
+    allowed_settings = {"servers", "version"} if protocol == "socks" else {"servers"}
+    if (
+        not isinstance(servers, list)
+        or len(servers) != 1
+        or set(settings) - allowed_settings
+    ):
         _fail(f"Feed entry {index} must contain exactly one {protocol} server.")
     server = servers[0]
     address, port = _server_address(server, index, protocol)
@@ -1514,8 +1519,6 @@ def read_feed_catalog(path: Path, *, allow_missing: bool = False) -> list[dict[s
     for item in document["feeds"]:
         if (
             not isinstance(item, dict)
-            or set(item) - {"id", "url", "enabled"}
-            or not {"id", "url"}.issubset(item)
             or not isinstance(item.get("id"), str)
             or not re.fullmatch(r"[a-f0-9]{16}", item["id"])
             or item["id"] in seen
@@ -1523,41 +1526,93 @@ def read_feed_catalog(path: Path, *, allow_missing: bool = False) -> list[dict[s
         ):
             _fail("The saved feed catalog contains an invalid entry.")
         seen.add(item["id"])
-        url = validate_feed_url(item.get("url"), resolve=False)
-        result.append({
-            "id": item["id"],
-            "url": url,
-            "enabled": item.get("enabled", True),
-        })
+        if "url" in item and "type" not in item:
+            if set(item) - {"id", "url", "enabled"}:
+                _fail("The saved feed catalog contains an invalid entry.")
+            url = validate_feed_url(item.get("url"), resolve=False)
+            result.append({
+                "id": item["id"],
+                "url": url,
+                "enabled": item.get("enabled", True),
+            })
+        else:
+            result.append(_validate_catalog_proxy(item))
     return result
+
+
+def _validate_catalog_proxy(item: dict[str, Any]) -> dict[str, Any]:
+    if (
+        not isinstance(item.get("type"), str)
+        or item.get("type") not in {"socks", "http"}
+        or set(item) - {"id", "type", "address", "port", "username", "password", "enabled"}
+        or not {"id", "type", "address", "port"}.issubset(item)
+    ):
+        _fail("The saved proxy catalog entry is invalid.")
+    username = item.get("username", "")
+    password = item.get("password", "")
+    if (
+        not isinstance(username, str)
+        or not isinstance(password, str)
+        or bool(username) != bool(password)
+    ):
+        _fail("The saved proxy credentials are invalid.")
+    server: dict[str, Any] = {
+        "address": item["address"],
+        "port": item["port"],
+    }
+    if username:
+        server["users"] = [{"user": username, "pass": password}]
+    record = {
+        "tag": "proxy",
+        "protocol": item["type"],
+        "settings": {"servers": [server]},
+    }
+    if item["type"] == "socks":
+        record["settings"]["version"] = "5"
+    outbound = _build_outbound(record, 1)
+    canonical_server = outbound["settings"]["servers"][0]
+    normalized = {
+        "id": item["id"],
+        "type": item["type"],
+        "address": canonical_server["address"],
+        "port": canonical_server["port"],
+        "enabled": item.get("enabled", True),
+    }
+    if username:
+        normalized["username"] = canonical_server["users"][0]["user"]
+        normalized["password"] = canonical_server["users"][0]["pass"]
+    return normalized
 
 
 def write_feed_catalog(path: Path, feeds: list[dict[str, Any]]) -> None:
     if path.is_symlink():
         _fail("Refusing to write through a symbolic link.")
-    if any(
-        not isinstance(item, dict)
-        or set(item) - {"id", "url", "enabled"}
-        or not {"id", "url"}.issubset(item)
-        or not isinstance(item.get("id"), str)
-        or not re.fullmatch(r"[a-f0-9]{16}", item["id"])
-        or ("enabled" in item and not isinstance(item["enabled"], bool))
-        for item in feeds
-    ) or len({item["id"] for item in feeds}) != len(feeds):
+    if not isinstance(feeds, list) or any(not isinstance(item, dict) for item in feeds):
         _fail("The feed catalog entries are invalid.")
+    normalized = []
     for item in feeds:
-        validate_feed_url(item["url"], resolve=False)
+        if (
+            not isinstance(item.get("id"), str)
+            or not re.fullmatch(r"[a-f0-9]{16}", item["id"])
+            or ("enabled" in item and not isinstance(item["enabled"], bool))
+        ):
+            _fail("The feed catalog entries are invalid.")
+        if "url" in item and "type" not in item:
+            if set(item) - {"id", "url", "enabled"}:
+                _fail("The feed catalog entries are invalid.")
+            normalized.append({
+                "id": item["id"],
+                "url": validate_feed_url(item["url"], resolve=False),
+                "enabled": item.get("enabled", True),
+            })
+        else:
+            normalized.append(_validate_catalog_proxy(item))
+    if len({item["id"] for item in normalized}) != len(normalized):
+        _fail("The feed catalog entries are invalid.")
     encoded = json.dumps(
         {
             "version": 1,
-            "feeds": [
-                {
-                    "id": item["id"],
-                    "url": item["url"],
-                    "enabled": item.get("enabled", True),
-                }
-                for item in feeds
-            ],
+            "feeds": normalized,
         },
         separators=(",", ":"), ensure_ascii=False,
     ).encode("utf-8") + b"\n"
@@ -1572,6 +1627,9 @@ def redacted_feed_list(feeds: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "id": item["id"],
             "status": "configured",
             "enabled": item.get("enabled", True),
+            "source_type": item.get("type", "feed"),
+            **({"domain": urllib.parse.urlsplit(item["url"]).hostname or ""}
+               if "url" in item else {"domain": item["address"], "port": item["port"]}),
         }
         for item in feeds
     ]
@@ -1590,6 +1648,73 @@ def add_feed_to_catalog(path: Path, url: str) -> dict[str, Any]:
     feeds.append(entry)
     write_feed_catalog(path, feeds)
     return {"id": entry["id"], "status": "configured", "enabled": True}
+
+
+def add_proxy_to_catalog(
+    path: Path,
+    proxy_type: str,
+    address: str,
+    port: Any,
+    username: Any = "",
+    password: Any = "",
+) -> dict[str, Any]:
+    feeds = read_feed_catalog(path, allow_missing=True)
+    entry = _validate_catalog_proxy({
+        "id": secrets.token_hex(8),
+        "type": proxy_type,
+        "address": address,
+        "port": port,
+        "username": username,
+        "password": password,
+        "enabled": True,
+    })
+    feeds.append(entry)
+    write_feed_catalog(path, feeds)
+    return {
+        "id": entry["id"],
+        "status": "configured",
+        "enabled": True,
+        "source_type": entry["type"],
+    }
+
+
+def replace_proxy_in_catalog(
+    path: Path,
+    feed_id: str,
+    proxy_type: str,
+    address: str,
+    port: Any,
+    username: Any = "",
+    password: Any = "",
+) -> dict[str, Any]:
+    if not isinstance(feed_id, str) or not re.fullmatch(r"[a-f0-9]{16}", feed_id):
+        _fail("The selected proxy ID is invalid.")
+    feeds = read_feed_catalog(path)
+    for index, feed in enumerate(feeds):
+        if feed["id"] != feed_id:
+            continue
+        if "url" in feed:
+            _fail("The selected source is not a proxy.")
+        if not username and not password and "username" in feed:
+            username, password = feed["username"], feed["password"]
+        updated = _validate_catalog_proxy({
+            "id": feed_id,
+            "type": proxy_type,
+            "address": address,
+            "port": port,
+            "username": username,
+            "password": password,
+            "enabled": feed["enabled"],
+        })
+        feeds[index] = updated
+        write_feed_catalog(path, feeds)
+        return {
+            "id": feed_id,
+            "status": "configured",
+            "enabled": updated["enabled"],
+            "source_type": updated["type"],
+        }
+    _fail("The selected proxy does not exist.")
 
 
 def replace_feed_in_catalog(path: Path, feed_id: str, url: str) -> dict[str, Any]:
@@ -1701,9 +1826,25 @@ def prepare_from_feed_catalog(
     for feed in feeds:
         if not feed["enabled"]:
             continue
-        url = validate_feed_url(feed["url"])
-        payload = _read_url(url, FEED_LIMIT)
-        endpoints.extend(_namespace_feed_endpoints(feed["id"], parse_feed(payload)))
+        if "url" in feed:
+            url = validate_feed_url(feed["url"])
+            payload = _read_url(url, FEED_LIMIT)
+            source_endpoints = parse_feed(payload)
+        else:
+            server = {"address": feed["address"], "port": feed["port"]}
+            if "username" in feed:
+                server["users"] = [{"user": feed["username"], "pass": feed["password"]}]
+            settings = {"servers": [server]}
+            if feed["type"] == "socks":
+                settings["version"] = "5"
+            source_endpoints = parse_feed(json.dumps({
+                "outbounds": [{
+                    "tag": "proxy",
+                    "protocol": feed["type"],
+                    "settings": settings,
+                }]
+            }).encode("utf-8"))
+        endpoints.extend(_namespace_feed_endpoints(feed["id"], source_endpoints))
     _private_write(
         feed_output,
         (json.dumps(endpoints, separators=(",", ":"), ensure_ascii=False) + "\n").encode(),
