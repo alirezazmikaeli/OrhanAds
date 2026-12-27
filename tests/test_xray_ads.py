@@ -1601,7 +1601,7 @@ class StorageAndDatabaseTests(unittest.TestCase):
             bootstrap,
         )
         self.assertIn(
-            'SOURCE_REF="3662dc3f666b1a057898be93eb260ae072babcd7"',
+            'SOURCE_REF="9420007fe7089b5153e1e00e33c8d123318304c7"',
             bootstrap,
         )
         self.assertIn("apt-get install -y --no-install-recommends", bootstrap)
